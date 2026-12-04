@@ -58,7 +58,7 @@ const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${IC[n] |
 const mi = n => `<svg class="mi" viewBox="0 0 24 24" aria-hidden="true">${IC[n] || ""}</svg>`;
 const eqPill = eq => `<span class="pill">${mi(eq)}${EQ[eq]}</span>`;
 
-const APP_VERSION = 17; // keep in step with CACHE in sw.js
+const APP_VERSION = 18; // keep in step with CACHE in sw.js
 
 /* ================= Utils ================= */
 const $ = s => document.querySelector(s);
@@ -118,6 +118,7 @@ const Store = {
     this.loaded = true; this.bump(); renderSync();
   },
   setHousehold(hid) {
+    this.flushAll(); // unsaved edits belong to the old log, so send them before switching
     this.hid = hid; lsSet("spotme.hid", hid);
     this.unsubs.forEach(u => u()); this.unsubs = []; this.workouts = {}; this.loaded = false; this.bump();
     if (this.mode === "cloud" && this.authed) this.subscribe();
@@ -207,7 +208,10 @@ const av = (a, size = 22) => `<span class="av ${a}" style="width:${size}px;heigh
 const goalOf = a => (S().athletes[a] && GOALS[S().athletes[a].goal]) ? S().athletes[a].goal : "muscle";
 let _sorted = null, _sv = -1;
 function sorted() { if (_sv !== Store.ver) { _sorted = Object.values(Store.workouts).filter(w => w && w.startedAt).sort((x, y) => y.startedAt - x.startedAt); _sv = Store.ver; } return _sorted; }
-const activeWorkout = () => sorted().find(w => !w.finishedAt) || null;
+// Each person can have their own workout going (say one at the gym, one at home). This phone
+// shows the newest one its owner is in; with none of their own, the other person's, to follow along.
+const openWorkouts = () => sorted().filter(w => !w.finishedAt);
+const activeWorkout = () => { const open = openWorkouts(); return open.find(w => (w.athletes || []).includes(me())) || open[0] || null; };
 const exList = w => Object.entries(w.ex || {}).filter(([, v]) => v && !v.removed && EXM[v.id]).sort((a, b) => (a[1].o || 0) - (b[1].o || 0));
 const workSets = (e, a) => ((e.log && e.log[a]) || []).filter(s => s && s.d && !s.wu && +s.r > 0);
 const metric = (ex, s) => ex.time || ex.cardio ? (+s.r || 0) : (!(+s.w) ? (+s.r || 0) : e1rm(+s.w, +s.r));
@@ -266,8 +270,10 @@ const elapsedAttrs = w => `data-elapsed="${w.startedAt + (w.pausedMs || 0)}"${w.
 const cardioMins = (w, a) => exList(w).reduce((n, [, e]) => n + (EXM[e.id].cardio ? workSets(e, a).reduce((x, s) => x + (+s.r || 0), 0) : 0), 0);
 const catTitle = w => (CATS[w.focus] && CATS[w.focus].n) || w.title || "Workout";
 function catLast(a, cat) { for (const w of sorted()) if (w.focus === cat && (w.athletes || []).includes(a) && volume(w, a).n) return w.startedAt; return null; }
-function catCounts(a, cat) { const c = { g: 0, y: 0, r: 0, l: 0 }; EX.filter(e => e.cat === cat).forEach(e => c[badge(a, e.id).s]++); return c; }
-function suggestCat(a) { let best = null, bs = -1; for (const c of CAT_ORDER) { const t = catLast(a, c); const d = t == null ? 999 : daysAgo(t); if (d > bs) { bs = d; best = c; } } return best; }
+function catCounts(a, cat, homeOnly) { const c = { g: 0, y: 0, r: 0, l: 0 }; EX.filter(e => e.cat === cat && (!homeOnly || HOME.has(e.id))).forEach(e => c[badge(a, e.id).s]++); return c; }
+// "Up next" rotates through the lifting groups only; cardio is extra, so a never-done
+// cardio day doesn't hog the flag forever.
+function suggestCat(a) { let best = null, bs = -1; for (const c of LIFT_CATS) { const t = catLast(a, c); const d = t == null ? 999 : daysAgo(t); if (d > bs) { bs = d; best = c; } } return best; }
 function optState(a, cat, opt) { const rank = { g: 3, y: 2, r: 1, l: 0 }; let b = "l"; EX.filter(e => e.cat === cat && e.opt === opt).forEach(e => { const s = badge(a, e.id).s; if (rank[s] > rank[b]) b = s; }); return b; }
 
 /* ================= Plan builder ================= */
@@ -296,7 +302,8 @@ function newPlan(cat, force) {
 const alternatives = (id, exclude, where) => { const ex = EXM[id]; return EX.filter(e => e.id !== id && e.cat === ex.cat && !(exclude || []).includes(e.id) && (where !== "home" || HOME.has(e.id))).sort((x, y) => (x.opt === ex.opt ? 0 : 1) - (y.opt === ex.opt ? 0 : 1) || (x.t === ex.t ? 0 : 1) - (y.t === ex.t ? 0 : 1)); };
 
 /* ================= App state & routing ================= */
-const state = { view: lsGet("spotme.me", "a"), plan: lsGet("spotme.plan", null), openHist: null, confirmDel: null, confirmDiscard: false, libQ: "", libC: "", progEx: null, showTable: false, rest: null, bFilter: "all", histMode: lsGet("spotme.histMode", "cal"), calMonth: null, calDay: null };
+const savedRest = lsGet("spotme.rest", null);
+const state = { view: lsGet("spotme.me", "a"), plan: lsGet("spotme.plan", null), openHist: null, confirmDel: null, confirmDiscard: false, confirmRm: null, libQ: "", libC: "", progEx: null, showTable: false, rest: savedRest && savedRest.end > Date.now() - 120000 ? savedRest : null, bFilter: "all", histMode: lsGet("spotme.histMode", "cal"), calMonth: null, calDay: null };
 if (state.plan && (!state.plan.cat || !CATS[state.plan.cat])) state.plan = null;
 const savePlan = () => lsSet("spotme.plan", state.plan);
 const ROUTES = ["train", "plan", "workout", "badges", "history", "progress", "library"];
@@ -306,7 +313,9 @@ function go(r) { if (location.hash !== "#" + r) location.hash = r; else render()
 
 let rq = false, deferRender = false;
 function scheduleRender() { if (rq) return; rq = true; setTimeout(() => { rq = false; const ae = document.activeElement; if (ae && $("#main").contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) { deferRender = true; renderChrome(); return; } render(); }, 16); }
-document.addEventListener("focusout", () => setTimeout(() => { if (!deferRender) return; const ae = document.activeElement; if (!(ae && $("#main").contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName))) { deferRender = false; render(); } }, 0));
+// The short wait lets a tap that caused the blur (say on a set's check mark) land before the
+// page is redrawn underneath it.
+document.addEventListener("focusout", () => setTimeout(() => { if (!deferRender) return; const ae = document.activeElement; if (!(ae && $("#main").contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName))) { deferRender = false; render(); } }, 250));
 
 function renderSync() {
   let c = "", t;
@@ -333,7 +342,7 @@ function renderChrome() {
   renderSync();
 }
 function render() {
-  renderChrome();
+  deferRender = false; renderChrome();
   const r = route(); let h;
   if (r === "plan") h = vPlan(); else if (r === "workout") h = vWorkout(); else if (r === "badges") h = vBadges(); else if (r === "history") h = vHistory(); else if (r === "progress") h = vProgress(); else if (r === "library") h = vLibrary(); else h = vTrain();
   if (Store.mode === "cloud" && !Store.loaded && Store.hid) h = `<div class="notice">Loading your shared log…</div>` + h;
@@ -353,12 +362,18 @@ const gearBtn = () => `<button class="icon-btn gear" data-act="settings" aria-la
 function whereSeg() { const where = lsGet("spotme.where", "gym"); return `<div class="seg where-seg" role="group" aria-label="Where you're training">${[["gym", "Gym", "dumbbell"], ["home", "Home", "home"]].map(([k, n, i]) => `<button data-act="where" data-w="${k}" aria-pressed="${where === k}">${ic(i)}<span class="t">${n}</span></button>`).join("")}</div>`; }
 function vTrain() {
   const a = me(), act = activeWorkout(); let h = "";
-  if (act) { const n = ["a", "b"].reduce((s, x) => s + volume(act, x).n, 0); h += `<div class="resume"><div><div class="eyebrow">Workout in progress</div><h3>${esc(catTitle(act))}</h3><div class="num" style="opacity:.75;font-size:.9rem"><span ${elapsedAttrs(act)}></span>${act.pausedAt ? " · Paused" : ""} · ${n} sets logged</div></div><a class="btn block" href="#workout">${ic("play")}Resume workout</a></div>`; }
+  if (act) {
+    const n = ["a", "b"].reduce((s, x) => s + volume(act, x).n, 0), ath = act.athletes || [];
+    const whose = ath.includes(a) ? "Workout in progress" : ath.map(nameOf).join(" & ") + "'s workout in progress";
+    // A workout nobody finished yesterday still counts as "in progress"; say so plainly.
+    const stale = daysAgo(act.startedAt) >= 1 ? `<div class="meta stale">Started ${agoText(act.startedAt)}. Finish it to save it to History, or discard it.</div>` : "";
+    h += `<div class="resume"><div><div class="eyebrow">${esc(whose)}</div><h3>${esc(catTitle(act))}</h3><div class="num" style="opacity:.75;font-size:.9rem"><span ${elapsedAttrs(act)}></span>${act.pausedAt ? " · Paused" : ""} · ${n} set${n === 1 ? "" : "s"} logged</div>${stale}</div><a class="btn block" href="#workout">${ic("play")}Resume workout</a></div>`;
+  }
   else if (state.plan) h += `<div class="resume"><div><div class="eyebrow">Planned</div><h3>${esc(CATS[state.plan.cat].n)}</h3><div style="opacity:.75;font-size:.9rem">${state.plan.items.length} exercises ready</div></div><a class="btn block" href="#plan">${ic("list")}Open plan</a></div>`;
   const sug = suggestCat(a);
   const atHome = lsGet("spotme.where", "gym") === "home";
   h += `<section>${pageTitle("train", "bolt", "Pick a workout", gearBtn())}${whereSeg()}<div class="cats">` + CAT_ORDER.map(c => {
-    const cc = catCounts(a, c), tot = EX.filter(e => e.cat === c && (!atHome || HOME.has(e.id))).length, last = catLast(a, c);
+    const cc = catCounts(a, c, atHome), tot = EX.filter(e => e.cat === c && (!atHome || HOME.has(e.id))).length, last = catLast(a, c);
     const parts = []; if (cc.r) parts.push(`${cc.r} overdue`); if (cc.y) parts.push(`${cc.y} due`); if (cc.g) parts.push(`${cc.g} fresh`);
     return `<button class="cat${c === sug ? " next" : ""}" data-act="cat" data-c="${c}">${c === sug ? '<span class="flag">Up next</span>' : ""}<span class="ci">${catIcon(c, 44)}</span><span><b>${CATS[c].n}</b><div class="sub">${last ? "Last done " + agoText(last) : "Not done yet"} · ${tot} moves${parts.length ? "<br>" + parts.join(" · ") : ""}</div>
     <div class="fbar" aria-hidden="true">${["g", "y", "r", "l"].map(k => cc[k] ? `<i class="${k}" style="flex:${cc[k]}"></i>` : "").join("")}</div></span><span class="chev">${ic("chev")}</span></button>`;
@@ -368,7 +383,7 @@ function vTrain() {
   h += `<section><div class="sec-h"><h2>${ic("calendar")}This week</h2></div><div class="week">` + ["a", "b"].map(x => {
     const wk = sorted().filter(w => w.startedAt >= ws && (w.athletes || []).includes(x) && volume(w, x).n > 0);
     let v = 0, n = 0; const days = new Set(); wk.forEach(w => { const r = volume(w, x); v += r.v; n += r.n; days.add((new Date(w.startedAt).getDay() + 6) % 7); });
-    return `<div class="wk"><div class="who">${av(x)}<span class="t">${esc(nameOf(x))}</span></div><dl><div><dt>Days</dt><dd class="num">${wk.length}</dd></div><div><dt>Sets</dt><dd class="num">${n}</dd></div><div><dt>Lb</dt><dd class="num">${v >= 10000 ? (v / 1000).toFixed(0) + "k" : v >= 1000 ? (v / 1000).toFixed(1) + "k" : fmtN(v)}</dd></div></dl><div class="days">${[0, 1, 2, 3, 4, 5, 6].map(i => `<i class="${days.has(i) ? "on" : ""}"></i>`).join("")}</div></div>`;
+    return `<div class="wk"><div class="who">${av(x)}<span class="t">${esc(nameOf(x))}</span></div><dl><div><dt>Days</dt><dd class="num">${days.size}</dd></div><div><dt>Sets</dt><dd class="num">${n}</dd></div><div><dt>Lb</dt><dd class="num">${v >= 10000 ? (v / 1000).toFixed(0) + "k" : v >= 1000 ? (v / 1000).toFixed(1) + "k" : fmtN(v)}</dd></div></dl><div class="days">${[0, 1, 2, 3, 4, 5, 6].map(i => `<i class="${days.has(i) ? "on" : ""}"></i>`).join("")}</div></div>`;
   }).join("") + `</div></section>`;
   return h;
 }
@@ -407,7 +422,7 @@ function vWorkout() {
   const cur = state.logWho;
   const paused = !!w.pausedAt;
   let h = `<section><div class="wo-head"><div><div class="eyebrow">${new Date(w.startedAt).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}${w.where === "home" ? " · Home" : ""}</div><h1>${esc(catTitle(w))}</h1></div><div class="clock num${paused ? " paused" : ""}" ${elapsedAttrs(w)}></div></div>
-  <div class="row wo-tools">${paused ? `<button class="btn small primary" data-act="unpause">${ic("play")}Resume</button>` : `<button class="btn small" data-act="pause">${ic("pause")}Pause</button>`}<button class="btn small" data-act="playlist" data-c="${w.focus}">${ic("music")}Playlist</button></div>
+  <div class="row wo-tools">${paused ? `<button class="btn small primary" data-act="unpause">${ic("play")}Resume</button>` : `<button class="btn small" data-act="pause">${ic("pause")}Pause</button>`}<button class="btn small" data-act="playlist">${ic("music")}Playlist</button></div>
   ${paused ? `<div class="paused-note">${ic("pause")}<span><b>Workout paused.</b> The clock is stopped. Tap Resume when you're back.</span></div>` : ""}${warmCard(w)}</section>
   <div class="who-tog${ath.length > 1 ? "" : " solo"}" role="group" aria-label="Whose sets to log">${ath.map(a => { const v = volume(w, a), l = lastSet(w, a); return `<button data-act="log-who" data-a="${a}" aria-pressed="${a === cur}">${av(a, 34)}<span><b>${esc(nameOf(a))}</b><span class="num">${w.focus === "cardio" ? `${cardioMins(w, a)} min logged` : `${v.n} set${v.n === 1 ? "" : "s"} · ${fmtN(v.v)} lb`}</span>${l ? `<span class="last-set num">${esc(l.ex.n)} ${esc(fmtSet(l.ex, l.s))}</span>` : ""}</span></button>`; }).join("")}</div>
   ${ath.length > 1 ? `<p class="meta log-for">Logging for <b>${esc(nameOf(cur))}</b>${cur !== me() ? " (from your phone)" : ""}. Tap the other name to log theirs. Sets show up on both phones.</p>` : ""}<section>`;
@@ -426,7 +441,7 @@ function vWorkout() {
       <div class="set-tools"><button class="btn small" data-act="add-set" data-k="${k}" data-a="${a}">${ic("plus")}Set</button>${log.length ? `<button class="btn small ghost" data-act="rm-set" data-k="${k}" data-a="${a}">${ic("minus")}Last set</button>` : ""}${ex.eq === "barbell" ? `<button class="btn small ghost" data-act="plates" data-k="${k}" data-a="${a}">${ic("disc")}Plates</button>` : ""}</div>`;
     }
     h += `<textarea class="note-in" id="note-${k}" data-note="${k}" rows="1" placeholder="Notes: seat height, grip, how it felt">${esc(e.note || "")}</textarea>
-    <div class="ex-actions"><button class="btn small ghost" data-act="wo-swap" data-k="${k}">${ic("swap")}Swap</button><button class="btn small ghost danger" data-act="wo-rm" data-k="${k}">${ic("trash")}Remove</button></div></div>`;
+    <div class="ex-actions">${state.confirmRm === k ? `<span class="hint">Remove it and its logged sets?</span><button class="btn small danger" data-act="wo-rm" data-k="${k}">${ic("trash")}Remove</button><button class="btn small ghost" data-act="wo-rm-no">Keep</button>` : `<button class="btn small ghost" data-act="wo-swap" data-k="${k}">${ic("swap")}Swap</button><button class="btn small ghost danger" data-act="wo-rm" data-k="${k}">${ic("trash")}Remove</button>`}</div></div>`;
   }
   h += `</section><button class="btn block" data-act="wo-add">${ic("plus")}Add an exercise</button>
   <div class="row" style="justify-content:center">${state.confirmDiscard ? `<span class="hint">Delete this workout and everything in it?</span><button class="btn small danger" data-act="discard-yes">${ic("trash")}Delete it</button><button class="btn small ghost" data-act="discard-no">Keep</button>` : `<button class="btn ghost small danger" data-act="discard">${ic("trash")}Discard workout</button>`}</div>
@@ -512,10 +527,10 @@ function vHistory() {
 function whoOf(w) { const ath = w.athletes || []; const did = ath.filter(a => volume(w, a).n > 0); return did.length ? did : ath; }
 function histItem(w, open) {
   const d = new Date(w.startedAt), ath = w.athletes || [];
-  let h = `<div class="h-item"><button class="h-sum" data-act="hist" data-id="${w.id}" aria-expanded="${open}"><span class="h-date"><b class="num">${d.getDate()}</b><span>${d.toLocaleDateString(undefined, { weekday: "short" })}</span></span><span><b style="font-family:var(--display);font-size:1.2rem;text-transform:uppercase">${esc(catTitle(w))}</b>${w.where === "home" ? ` <span class="pill">${mi("home")}Home</span>` : ""}<br><span class="meta num">${fmtDur(durOf(w))} · ${ath.map(a => esc(nameOf(a)) + " " + (w.focus === "cardio" ? cardioMins(w, a) + " min" : volume(w, a).n + " sets")).join(" · ")}</span></span><span>${ath.map(a => `${av(a)}`).join(" ")}</span></button>`;
+  let h = `<div class="h-item"><button class="h-sum" data-act="hist" data-id="${esc(w.id)}" aria-expanded="${open}"><span class="h-date"><b class="num">${d.getDate()}</b><span>${d.toLocaleDateString(undefined, { weekday: "short" })}</span></span><span><b style="font-family:var(--display);font-size:1.2rem;text-transform:uppercase">${esc(catTitle(w))}</b>${w.where === "home" ? ` <span class="pill">${mi("home")}Home</span>` : ""}<br><span class="meta num">${fmtDur(durOf(w))} · ${ath.map(a => esc(nameOf(a)) + " " + (w.focus === "cardio" ? cardioMins(w, a) + " min" : volume(w, a).n + " sets")).join(" · ")}</span></span><span>${ath.map(a => `${av(a)}`).join(" ")}</span></button>`;
   if (open) {
     h += `<div class="h-body">` + exList(w).map(([, e]) => { const ex = EXM[e.id]; const rows = ath.map(a => { const s = workSets(e, a); return s.length ? `<div>${av(a)}<span class="num">${s.map(x => esc(fmtSet(ex, x))).join(", ")}</span></div>` : ""; }).join(""); return rows || e.note ? `<div class="h-ex"><b>${esc(ex.n)}</b>${rows}${e.note ? `<div><i>${esc(e.note)}</i></div>` : ""}</div>` : ""; }).join("") +
-      `<div class="row"><button class="btn small" data-act="repeat" data-id="${w.id}">${ic("repeat")}Repeat</button>${state.confirmDel === w.id ? `<button class="btn small danger" data-act="del-yes" data-id="${w.id}">${ic("trash")}Delete for good</button><button class="btn small ghost" data-act="del-no">Keep</button>` : `<button class="btn small ghost danger" data-act="del" data-id="${w.id}">${ic("trash")}Delete</button>`}</div></div>`;
+      `<div class="row"><button class="btn small" data-act="repeat" data-id="${esc(w.id)}">${ic("repeat")}Repeat</button>${state.confirmDel === w.id ? `<button class="btn small danger" data-act="del-yes" data-id="${esc(w.id)}">${ic("trash")}Delete for good</button><button class="btn small ghost" data-act="del-no">Keep</button>` : `<button class="btn small ghost danger" data-act="del" data-id="${esc(w.id)}">${ic("trash")}Delete</button>`}</div></div>`;
   }
   return h + `</div>`;
 }
@@ -525,7 +540,8 @@ function vCal(list) {
   const byDay = {};
   for (const w of list) { const k = dstr(w.startedAt); (byDay[k] = byDay[k] || { w: [], who: new Set() }).w.push(w); whoOf(w).forEach(a => byDay[k].who.add(a)); }
   const inMonth = list.filter(w => { const d = new Date(w.startedAt); return d.getFullYear() === y && d.getMonth() === mo; });
-  if (!state.calDay || !state.calDay.startsWith(y + "-" + String(mo + 1).padStart(2, "0"))) state.calDay = inMonth.length ? dstr(inMonth[0].startedAt) : null;
+  // Default to the month's latest workout day, also when the picked day's workout was deleted.
+  if (!state.calDay || !byDay[state.calDay] || !state.calDay.startsWith(y + "-" + String(mo + 1).padStart(2, "0"))) state.calDay = inMonth.length ? dstr(inMonth[0].startedAt) : null;
   const lead = (first.getDay() + 6) % 7, today = dstr(Date.now()), isNow = cur === now.getFullYear() * 12 + now.getMonth();
   const label = first.toLocaleDateString(undefined, { month: "long", year: "numeric" });
   const kind = s => s.has("a") && s.has("b") ? "ab" : s.has("b") ? "b" : "a";
@@ -586,7 +602,7 @@ function lineChart(id, series, W, fmt) {
   s += `<line class="xh" x1="0" x2="0" y1="${m.t}" y2="${H - m.b}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/>`;
   for (const se of series) { s += `<path d="${se.pts.map((p, i) => (i ? "L" : "M") + sx(p.x).toFixed(1) + " " + sy(p.y).toFixed(1)).join(" ")}" fill="none" stroke="${se.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; se.pts.forEach((p, i) => s += `<circle cx="${sx(p.x)}" cy="${sy(p.y)}" r="${i === se.pts.length - 1 ? 5 : 4}" fill="${se.color}" stroke="var(--surface)" stroke-width="2"/>`); }
   s += `<rect x="${m.l}" y="0" width="${W - m.l - m.r}" height="${H}" fill="transparent" class="hit"/></svg>`;
-  charts[id] = { type: "line", W, series, sx, fmt }; return s;
+  charts[id] = { type: "line", W, series, sx, fmt, ex: EXM[state.progEx] }; return s;
 }
 function barChart(id, weeks, series, W) {
   const H = 180, m = { l: 40, r: 6, t: 8, b: 26 }; const mx = Math.max(1, ...series.flatMap(s => s.vals)); const ticks = niceTicks(0, mx, 3); const y1 = ticks[ticks.length - 1];
@@ -611,7 +627,7 @@ function bindCharts() {
       const hit = svg.querySelector(".hit"), xh = svg.querySelector(".xh");
       const mv = ev => { const r = svg.getBoundingClientRect(), xv = (ev.clientX - r.left) * (c.W / r.width); let best = null, bd = 1e9; for (const se of c.series) for (const p of se.pts) { const d = Math.abs(c.sx(p.x) - xv); if (d < bd) { bd = d; best = p; } } if (!best) return;
         const X = c.sx(best.x); xh.setAttribute("x1", X); xh.setAttribute("x2", X); xh.setAttribute("visibility", "visible"); const day = dstr(best.x);
-        place(`<div style="opacity:.75">${shortD(best.x)}</div>` + c.series.map(se => { const p = se.pts.find(q => dstr(q.x) === day); return p ? `<div><span class="dot" style="background:${se.color}"></span>${esc(se.name)}: <b>${c.fmt(p.y)}</b> (${fmtW(p.s.w)}×${p.s.r})</div>` : ""; }).join(""), X); };
+        place(`<div style="opacity:.75">${shortD(best.x)}</div>` + c.series.map(se => { const p = se.pts.find(q => dstr(q.x) === day); return p ? `<div><span class="dot" style="background:${se.color}"></span>${esc(se.name)}: <b>${c.fmt(p.y)}</b> (${esc(fmtSet(c.ex, p.s))})</div>` : ""; }).join(""), X); };
       hit.addEventListener("pointermove", mv); hit.addEventListener("pointerdown", mv); hit.addEventListener("pointerleave", hide);
     } else svg.querySelectorAll(".bh").forEach(r => { const show = () => { const i = +r.dataset.i; place(`<div style="opacity:.75">Week of ${shortD(c.weeks[i])}</div>` + c.series.map(se => `<div><span class="dot" style="background:${se.color}"></span>${esc(se.name)}: <b>${fmtN(se.vals[i])} lb</b></div>`).join(""), +r.getAttribute("x") + +r.getAttribute("width") / 2); }; r.addEventListener("pointerenter", show); r.addEventListener("pointerdown", show); r.addEventListener("pointerleave", hide); });
   }
@@ -631,7 +647,7 @@ function refreshLib() { const inSheet = !$("#sheet").hidden && sheetCtx && sheet
 /* ================= Sheets ================= */
 let sheetCtx = null;
 function openSheet(html, ctx) { sheetCtx = ctx || null; $("#sheetIn").innerHTML = html; $("#sheet").hidden = false; document.body.style.overflow = "hidden"; $(".sheet-panel").scrollTop = 0; }
-function closeSheet(force) { if (sheetCtx && sheetCtx.locked && !force) return; $("#sheet").hidden = true; document.body.style.overflow = ""; sheetCtx = null; }
+function closeSheet(force) { if (sheetCtx && sheetCtx.locked && !force) return; if (sheetCtx && sheetCtx.prev) { state.libC = sheetCtx.prev.c; state.libQ = sheetCtx.prev.q; } $("#sheet").hidden = true; document.body.style.overflow = ""; sheetCtx = null; }
 const closeBtn = `<button class="icon-btn" data-act="close" aria-label="Close">${ic("x")}</button>`;
 function howTo(id) {
   const e = EXM[id]; if (!e) return;
@@ -650,12 +666,18 @@ function badgeSheet(id) {
   const e = EXM[id];
   const rows = ["a", "b"].map(a => { const b = badge(a, id); let txt;
     if (b.s === "l") txt = "Not earned yet. Log a working set to earn it.";
-    else { const toY = b.Y - b.d, toR = b.R - b.d; txt = `Last done ${agoText(b.r.last)} · ${b.r.count} time${b.r.count > 1 ? "s" : ""} · best ${fmtW(b.r.bestSet.w)}×${b.r.bestSet.r}. ` + (b.s === "g" ? `Turns yellow in ${toY} day${toY > 1 ? "s" : ""}.` : b.s === "y" ? `Turns red in ${toR} day${toR > 1 ? "s" : ""}.` : "Overdue: do it soon to refill."); }
+    else { const toY = b.Y - b.d, toR = b.R - b.d; txt = `Last done ${agoText(b.r.last)} · ${b.r.count} time${b.r.count > 1 ? "s" : ""} · best ${fmtSet(e, b.r.bestSet)}. ` + (b.s === "g" ? `Turns yellow in ${toY} day${toY > 1 ? "s" : ""}.` : b.s === "y" ? `Turns red in ${toR} day${toR > 1 ? "s" : ""}.` : "Overdue: do it soon to refill."); }
     return `<div class="row" style="flex-wrap:nowrap;align-items:flex-start">${ringSvg(b, 44, 5, STATE_N[b.s], a)}<div><b>${esc(nameOf(a))}</b> <span class="pill">${STATE_N[b.s]}</span><div class="meta">${esc(txt)}</div></div></div>`; }).join("");
   openSheet(`<div class="sheet-top"><div><div class="eyebrow">Badge · ${esc(CATS[e.cat].n)}</div><h1 style="font-size:1.8rem">${esc(e.n)}</h1></div>${closeBtn}</div>${rows}
   <div class="grid2"><button class="btn" data-act="howto" data-id="${id}">${ic("info")}How to</button><button class="btn primary" data-act="plan-with" data-id="${id}" style="font-size:1.05rem">${ic("plus")}Plan it</button></div>`);
 }
-function pickSheet(title, ids, onPick) { openSheet(`<div class="sheet-top"><h2>${esc(title)}</h2>${closeBtn}</div>` + (ids ? `<div class="lib">${libRows(ids.map(i => EXM[i]), true)}</div>` : vLibrary(true)), { onPick, lib: !ids }); }
+// Exercise picker. With no ids it shows the searchable library, starting on opts.cat; the
+// Moves tab's own search and filter are put back when the picker closes.
+function pickSheet(title, ids, onPick, opts) {
+  opts = opts || {}; const prev = { c: state.libC, q: state.libQ };
+  if (!ids) { state.libC = opts.cat || ""; state.libQ = ""; }
+  openSheet(`<div class="sheet-top"><h2>${esc(title)}</h2>${closeBtn}</div>` + (opts.note ? `<p class="meta" style="margin:0">${esc(opts.note)}</p>` : "") + (ids ? `<div class="lib">${libRows(ids.map(i => EXM[i]), true)}</div>` : vLibrary(true)), { onPick, lib: !ids, prev });
+}
 function settingsSheet() {
   const s = S(), me = lsGet("spotme.me", "a");
   const cloud = Store.mode === "cloud";
@@ -668,7 +690,7 @@ function settingsSheet() {
   <div class="field"><label for="st-r">Badge turns red after</label><select id="st-r">${[7, 10, 14, 21, 28].map(v => `<option value="${v}"${s.red === v ? " selected" : ""}>${v} days</option>`).join("")}</select></div></div>
   <button class="btn primary block" data-act="save-settings">${ic("check")}Save</button>
   <h3>${ic("link")}Partner sync</h3>
-  ${cloud ? `<p class="meta" style="margin:0">Open this invite on ${esc(nameOf(me === "a" ? "b" : "a"))}'s phone (scan the code or send the link). Both phones then share one log.</p>
+  ${cloud ? `<p class="meta" style="margin:0">Open this invite on <span id="partnerName">${esc(nameOf(me === "a" ? "b" : "a"))}</span>'s phone (scan the code or send the link). Both phones then share one log.</p>
   <p class="meta" style="margin:0">This phone's log code: <b class="num">${esc((Store.hid || "").slice(0, 6).toUpperCase())}</b>. If both phones show the same code, they're sharing.</p>
   <div class="qr" id="qr"><span class="meta">Loading code…</span></div>
   <div class="code" id="inviteLink">${esc(inviteLink())}</div>
@@ -689,6 +711,8 @@ function startLog(me) {
   else Store.saveSettings(s);
 }
 function setMe(a) { lsSet("spotme.me", a); state.view = a; lsSet("spotme.view", a); }
+// The invite is addressed to the other person, so it changes when "This phone belongs to" does.
+function refreshInvite() { const l = $("#inviteLink"); if (!l) return; l.textContent = inviteLink(); const p = $("#partnerName"); if (p) p.textContent = nameOf(lsGet("spotme.me", "a") === "a" ? "b" : "a"); drawQR(); }
 let qrLib = null;
 async function drawQR() {
   try { if (!window.qrcode) await new Promise((res, rej) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
@@ -708,6 +732,13 @@ function platesSheet(w) {
   <div class="field"><label for="plW">Target weight (lb)</label><input id="plW" inputmode="decimal" value="${w || ""}"></div>
   <div class="plates">${w > bar ? `<span class="barend"></span>${out.map(p => `<span class="plate" style="height:${H[p]}px">${p}</span>`).join("")}<span class="collar"></span>` : '<span class="meta">Just the bar.</span>'}</div>
   <p style="margin:0;text-align:center"><b>Each side:</b> ${out.length ? out.join(" + ") + " lb" : "nothing"}${side > .01 ? ` <span class="meta">(${fmtW(side * 2)} lb left over)</span>` : ""}</p><p class="meta" style="margin:0;text-align:center">${bar} lb bar. Change it in Settings.</p>`);
+}
+function finishSheet(n) {
+  const one = n === 1;
+  openSheet(`<div class="sheet-top"><div><div class="eyebrow">Before you finish</div><h2>${n} set${one ? " isn't" : "s aren't"} checked off</h2></div>${closeBtn}</div>
+  <p class="meta" style="margin:0">${one ? "It has" : "They have"} reps or minutes filled in but no check mark, so ${one ? "it won't" : "they won't"} count toward badges or stats.</p>
+  <button class="btn primary block" data-act="finish" data-mode="count">${ic("check")}Count ${one ? "it" : "them"} and finish</button>
+  <button class="btn block" data-act="finish" data-mode="skip">Finish without ${one ? "it" : "them"}</button>`);
 }
 function summarySheet(w) {
   const before = w.startedAt;
@@ -758,8 +789,12 @@ let actx = null;
 function beep() { try { if (actx) { const t = actx.currentTime; [0, .22, .44].forEach(d => { const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 880; o.connect(g); g.connect(actx.destination); g.gain.setValueAtTime(.0001, t + d); g.gain.exponentialRampToValueAtTime(.3, t + d + .02); g.gain.exponentialRampToValueAtTime(.0001, t + d + .16); o.start(t + d); o.stop(t + d + .18); }); } } catch (e) {} try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {} }
 document.addEventListener("pointerdown", () => { try { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); else if (actx.state === "suspended") actx.resume(); } catch (e) {} }, { passive: true });
 function startRest(sec) { state.rest = { end: Date.now() + sec * 1000, len: sec, beeped: false }; renderRest(); }
+// The rest timer is saved on this phone so it survives the app reloading (iPhones often reload
+// a home-screen app after you switch to Spotify and back).
+let restSaved = null;
 function renderRest() {
   const el = $("#rest"), r = state.rest; $("#main").classList.toggle("resting", !!r);
+  const js = JSON.stringify(r); if (js !== restSaved) { restSaved = js; lsSet("spotme.rest", r); }
   if (!r) { el.hidden = true; return; }
   el.hidden = false;
   if (!el.firstChild) el.innerHTML = `<div class="bar"></div><div class="wrap">${ic("timer")}<span class="t num"></span><button data-act="rest-sub">−15</button><button data-act="rest-add">+15</button><button data-act="rest-skip">Done</button></div>`;
@@ -810,12 +845,20 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 
 /* ================= Actions ================= */
 const logOf = (w, k, a) => clone((w.ex[k].log && w.ex[k].log[a]) || []);
+const hasLogged = e => !!e && Object.values(e.log || {}).some(l => (l || []).some(s => s && s.d));
 const setLog = (w, k, a, arr, delay) => Store.patch(w.id, { ex: { [k]: { log: { [a]: arr } } } }, delay);
 function newEntry(exId, ath, o, woId) { const ex = EXM[exId], log = {}; for (const a of ath) { const s = suggest(a, ex, woId), t = target(ex, a); log[a] = Array.from({ length: t.sets }, () => ({ w: s.w, r: null, d: false })); } return { id: exId, o, log }; }
 function rebuildPlan() { const p = state.plan; p.items = buildPlan(p); lsSet("spotme.prefs." + p.cat, { opts: p.opts, eqs: p.eqs, n: p.n, athletes: p.athletes }); savePlan(); render(); }
 function startWorkout() {
   const p = state.plan; if (!p || !p.items.length || !p.athletes.length) return;
-  if (activeWorkout()) { toast("Finish or discard the workout in progress first."); go("workout"); return; }
+  // Only a workout that already has one of these people in it blocks a new one.
+  const clash = openWorkouts().find(x => (x.athletes || []).some(a => p.athletes.includes(a)));
+  if (clash) {
+    const who = (clash.athletes || []).filter(a => p.athletes.includes(a)), names = who.map(nameOf).join(" and ");
+    toast(who.includes(me()) ? "Finish or discard your workout in progress first." : `${names} already ${who.length > 1 ? "have" : "has"} a workout going. Take ${names} off this plan, or finish that workout first.`);
+    if (clash === activeWorkout() && who.includes(me())) go("workout");
+    return;
+  }
   const id = uid("w"), ex = {}; p.items.forEach((exId, i) => { ex["e" + i] = newEntry(exId, p.athletes, i, id); });
   Store.create({ id, focus: p.cat, opts: p.opts, athletes: p.athletes.slice(), where: p.where === "home" ? "home" : "gym", startedAt: Date.now(), finishedAt: null, date: dstr(Date.now()), ex });
   state.plan = null; savePlan(); keepAwake(true); go("workout");
@@ -832,7 +875,7 @@ document.addEventListener("click", ev => {
     case "warm-go": case "warm-pause": case "warm-x": case "warm-adj": warmAct(act, +b.dataset.d || 0); break;
     case "where": lsSet("spotme.where", b.dataset.w); if (p) { p.where = b.dataset.w; p.force = []; rebuildPlan(); } else render(); break;
     case "cat": state.plan = newPlan(b.dataset.c); savePlan(); go("plan"); break;
-    case "plan-with": { const e = EXM[b.dataset.id]; closeSheet(); if (activeWorkout()) { toast("Finish the current workout first."); break; } state.plan = newPlan(e.cat, e.id); savePlan(); go("plan"); break; }
+    case "plan-with": { const e = EXM[b.dataset.id]; closeSheet(); if (openWorkouts().some(x => (x.athletes || []).includes(me()))) { toast("Finish the current workout first."); break; } state.plan = newPlan(e.cat, e.id); savePlan(); go("plan"); break; }
     case "cancel-plan": state.plan = null; savePlan(); go("train"); break;
     case "p-opt": { const k = b.dataset.k; if (p.opts.includes(k)) { if (p.opts.length > 1) p.opts = p.opts.filter(x => x !== k); else { toast("Pick at least one focus."); break; } } else p.opts.push(k); p.force = []; rebuildPlan(); break; }
     case "p-eq": { const k = b.dataset.k; if (p.eqs.includes(k)) { if (p.eqs.length > 1) p.eqs = p.eqs.filter(x => x !== k); else { toast("Pick at least one type of equipment."); break; } } else p.eqs.push(k); p.force = []; rebuildPlan(); break; }
@@ -842,7 +885,7 @@ document.addEventListener("click", ev => {
     case "p-rm": p.items.splice(+b.dataset.i, 1); savePlan(); render(); break;
     case "p-up": { const i = +b.dataset.i; if (i > 0) { [p.items[i - 1], p.items[i]] = [p.items[i], p.items[i - 1]]; savePlan(); render(); } break; }
     case "p-swap": { const i = +b.dataset.i, cur = p.items[i]; pickSheet("Swap " + EXM[cur].n, alternatives(cur, p.items, p.where).map(e => e.id), id => { p.items[i] = id; savePlan(); render(); }); break; }
-    case "p-add": state.libC = p.cat; pickSheet("Add an exercise", null, id => { if (!p.items.includes(id)) p.items.push(id); savePlan(); render(); }); break;
+    case "p-add": pickSheet("Add an exercise", null, id => { if (!p.items.includes(id)) p.items.push(id); savePlan(); render(); }, { cat: p.cat }); break;
     case "start": startWorkout(); break;
     case "howto": howTo(b.dataset.id); break;
     case "badge": badgeSheet(b.dataset.id); break;
@@ -858,10 +901,26 @@ document.addEventListener("click", ev => {
     case "add-set": { if (!w) break; const { k, a } = b.dataset, log = logOf(w, k, a), prev = log[log.length - 1]; log.push({ w: prev ? prev.w : suggest(a, EXM[w.ex[k].id], w.id).w, r: null, d: false }); setLog(w, k, a, log); render(); break; }
     case "rm-set": { if (!w) break; const { k, a } = b.dataset, log = logOf(w, k, a); log.pop(); setLog(w, k, a, log); render(); break; }
     case "plates": { if (!w) break; const { k, a } = b.dataset, log = (w.ex[k].log && w.ex[k].log[a]) || [], cur = log.find(s => !s.d) || log[log.length - 1]; platesSheet(cur && cur.w ? +cur.w : 0); break; }
-    case "wo-add": if (!w) break; state.libC = w.focus || ""; pickSheet("Add an exercise", null, id => { const o = Math.max(-1, ...Object.values(w.ex || {}).map(e => e.o || 0)) + 1, k = "e" + Date.now().toString(36); Store.patch(w.id, { ex: { [k]: newEntry(id, w.athletes, o, w.id) } }, 250); render(); setTimeout(() => { const el = document.getElementById("ex-" + k); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60); }); break;
-    case "wo-swap": { if (!w) break; const k = b.dataset.k, cur = w.ex[k].id; pickSheet("Swap " + EXM[cur].n, alternatives(cur, exList(w).map(([, e]) => e.id), w.where).map(e => e.id), id => { const ent = newEntry(id, w.athletes, w.ex[k].o, w.id); Store.patch(w.id, { ex: { [k]: { id, log: ent.log } } }, 250); render(); }); break; }
-    case "wo-rm": if (!w) break; Store.patch(w.id, { ex: { [b.dataset.k]: { removed: true } } }, 250); render(); break;
-    case "finish": { if (!w) break; const now = Date.now(); Store.patch(w.id, w.pausedAt ? { finishedAt: now, pausedAt: null, pausedMs: (w.pausedMs || 0) + (now - w.pausedAt) } : { finishedAt: now }, 0); Store.bump(); state.rest = null; keepAwake(false); state.openHist = w.id; go("history"); summarySheet(Store.workouts[w.id]); break; }
+    case "wo-add": if (!w) break; pickSheet("Add an exercise", null, id => { const o = Math.max(-1, ...Object.values(w.ex || {}).map(e => e.o || 0)) + 1, k = "e" + Date.now().toString(36); Store.patch(w.id, { ex: { [k]: newEntry(id, w.athletes, o, w.id) } }, 250); render(); setTimeout(() => { const el = document.getElementById("ex-" + k); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60); }, { cat: CATS[w.focus] ? w.focus : "" }); break;
+    case "wo-swap": { if (!w) break; const k = b.dataset.k, cur = w.ex[k].id; pickSheet("Swap " + EXM[cur].n, alternatives(cur, exList(w).map(([, e]) => e.id), w.where).map(e => e.id), id => { const ent = newEntry(id, w.athletes, w.ex[k].o, w.id); Store.patch(w.id, { ex: { [k]: { id, log: ent.log } } }, 250); render(); }, { note: hasLogged(w.ex[k]) ? "The sets already logged on this exercise will be cleared." : "" }); break; }
+    case "wo-rm": { if (!w) break; const k = b.dataset.k;
+      // Removing an exercise drops its logged sets too, so ask first when there are any.
+      if (hasLogged(w.ex[k]) && state.confirmRm !== k) { state.confirmRm = k; render(); break; }
+      state.confirmRm = null; Store.patch(w.id, { ex: { [k]: { removed: true } } }, 250); render(); break; }
+    case "wo-rm-no": state.confirmRm = null; render(); break;
+    case "finish": {
+      if (!w) break;
+      const mode = b.dataset.mode, ath = w.athletes || [];
+      // Sets with reps (or minutes) typed in but never checked off don't count yet. Ask first.
+      const open = []; for (const [k, e] of exList(w)) for (const a of ath) ((e.log && e.log[a]) || []).forEach((s, i) => { if (s && !s.d && s.r != null) open.push([k, a, i]); });
+      if (open.length && !mode) { finishSheet(open.length); break; }
+      if (mode) closeSheet(true);
+      const now = Date.now(), patch = w.pausedAt ? { finishedAt: now, pausedAt: null, pausedMs: (w.pausedMs || 0) + (now - w.pausedAt) } : { finishedAt: now };
+      const counting = mode === "count" && open.length > 0;
+      if (counting) { patch.ex = {}; for (const [k, a, i] of open) { const pe = patch.ex[k] || (patch.ex[k] = { log: {} }), log = pe.log[a] || (pe.log[a] = logOf(w, k, a)); log[i].d = true; log[i].t = now; } }
+      if (!counting && !ath.some(a => volume(w, a).n)) { toast("Nothing logged yet. Check off a set first, or use Discard workout."); break; }
+      Store.patch(w.id, patch, 0); Store.bump(); state.rest = null; keepAwake(false); state.openHist = w.id; go("history"); summarySheet(Store.workouts[w.id]); break;
+    }
     case "discard": state.confirmDiscard = true; render(); break;
     case "discard-no": state.confirmDiscard = false; render(); break;
     case "discard-yes": if (w) Store.remove(w.id); state.confirmDiscard = false; state.rest = null; keepAwake(false); go("train"); break;
@@ -869,14 +928,14 @@ document.addEventListener("click", ev => {
     case "del": state.confirmDel = b.dataset.id; render(); break;
     case "del-no": state.confirmDel = null; render(); break;
     case "del-yes": Store.remove(b.dataset.id); state.confirmDel = null; state.openHist = null; toast("Workout deleted"); break;
-    case "repeat": { const src = Store.workouts[b.dataset.id]; if (!src) break; const cat = CATS[src.focus] ? src.focus : "back"; const pl = newPlan(cat); pl.items = exList(src).map(([, e]) => e.id); pl.athletes = (src.athletes || ["a"]).slice(); state.plan = pl; savePlan(); go("plan"); break; }
+    case "repeat": { const src = Store.workouts[b.dataset.id]; if (!src) break; const cat = CATS[src.focus] ? src.focus : "back"; const pl = newPlan(cat); pl.items = exList(src).map(([, e]) => e.id); pl.athletes = (src.athletes || ["a"]).slice(); pl.where = src.where === "home" ? "home" : "gym"; state.plan = pl; savePlan(); go("plan"); break; }
     case "tbl": state.showTable = !state.showTable; render(); break;
     case "rest-add": if (state.rest) { state.rest.end += 15000; state.rest.len += 15; state.rest.beeped = false; renderRest(); } break;
     case "rest-sub": if (state.rest) { state.rest.end -= 15000; renderRest(); } break;
     case "rest-skip": state.rest = null; renderRest(); break;
-    case "set-me": lsSet("spotme.me", b.dataset.a); state.view = b.dataset.a; lsSet("spotme.view", state.view); b.parentElement.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); render(); break;
+    case "set-me": setMe(b.dataset.a); b.parentElement.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); refreshInvite(); render(); break;
     case "save-settings": { const s = clone(S()); for (const a of ["a", "b"]) { s.athletes[a].goal = $("#gl-" + a).value; } s.rest = +$("#st-rest").value; s.bar = +$("#st-bar").value; s.yellow = +$("#st-y").value; s.red = Math.max(s.yellow + 1, +$("#st-r").value); Store.saveSettings(s); closeSheet(); toast("Settings saved"); break; }
-    case "copy-invite": { const t = inviteLink(); navigator.clipboard && navigator.clipboard.writeText(t).then(() => toast("Invite link copied"), () => toast("Long-press the link to copy it")); break; }
+    case "copy-invite": { const t = inviteLink(); if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => toast("Invite link copied"), () => toast("Long-press the link to copy it")); else toast("Long-press the link to copy it"); break; }
     case "join-other": closeSheet(); joinSheet(); break;
     case "export": { const blob = new Blob([JSON.stringify({ app: "spot-me", v: 1, exported: new Date().toISOString(), settings: S(), workouts: Store.workouts }, null, 1)], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "spot-me-backup-" + dstr(Date.now()) + ".json"; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); break; }
     case "welcome-join": { const v = $("#w-code").value, hid = parseJoin(v); if (!hid) { toast("That doesn't look like an invite link or code."); break; } closeSheet(true); handleJoin(hid, joinWho(v)); break; }
@@ -903,13 +962,15 @@ document.addEventListener("change", async ev => {
   if (ev.target.id === "progSel") { state.progEx = ev.target.value; render(); }
   if (ev.target.id === "importFile" && ev.target.files[0]) {
     try { const data = JSON.parse(await ev.target.files[0].text()); if (data.app !== "spot-me") throw new Error("not a backup");
-      let n = 0; for (const id in (data.workouts || {})) { if (!Store.workouts[id]) { Store.create(data.workouts[id]); n++; } }
+      // Only well-formed workouts with plain ids get in; anything else in the file is skipped.
+      const okId = s => /^[A-Za-z0-9_-]{1,80}$/.test(s);
+      let n = 0; for (const id in (data.workouts || {})) { const x = data.workouts[id]; if (Store.workouts[id] || !okId(id) || !isObj(x) || !(+x.startedAt > 0) || !(x.athletes == null || Array.isArray(x.athletes)) || !(x.ex == null || isObj(x.ex)) || !Object.keys(x.ex || {}).every(okId)) continue; x.id = id; Store.create(x); n++; }
       if (data.settings) Store.saveSettings(normSettings(data.settings)); closeSheet(); toast(`Imported ${n} workout${n === 1 ? "" : "s"}.`);
     } catch (e) { toast("That file isn't a Spot Me backup."); }
   }
 });
 document.addEventListener("keydown", ev => { if (ev.key === "Escape" && !$("#sheet").hidden) closeSheet(); if (ev.key === "Enter" && ev.target.dataset && ev.target.dataset.f) ev.target.blur(); });
-window.addEventListener("hashchange", () => { const j = parseJoin(location.hash); if (j) { handleJoin(j, joinWho(location.hash)); return; } state.confirmDiscard = false;
+window.addEventListener("hashchange", () => { const j = parseJoin(location.hash); if (j) { handleJoin(j, joinWho(location.hash)); return; } state.confirmDiscard = false; state.confirmRm = null;
   if (route() !== "plan" && state.plan) { state.plan = null; savePlan(); } /* leaving the plan screen any way (Back, tabs, swipe) drops the plan */ render(); window.scrollTo(0, 0); if (route() === "workout" && activeWorkout()) keepAwake(true); });
 let rsT; window.addEventListener("resize", () => { clearTimeout(rsT); rsT = setTimeout(() => { if (route() === "progress") render(); }, 200); });
 window.addEventListener("pagehide", () => Store.flushAll());

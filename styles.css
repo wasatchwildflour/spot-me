@@ -99,6 +99,7 @@ section{display:flex;flex-direction:column;gap:12px}
 .resume .eyebrow{color:inherit;opacity:.7}
 .resume h3{font-size:1.6rem;text-transform:uppercase}
 .resume .btn{background:var(--hl);color:#15181b;border:0}
+.resume .stale{color:inherit;opacity:.85;margin-top:6px}
 
 /* category cards */
 .cats{display:flex;flex-direction:column;gap:10px}
@@ -284,7 +285,11 @@ th{font-size:.7rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mut
 .code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem;background:var(--sunk);border-radius:8px;padding:10px;word-break:break-all;user-select:all}
 .qr{display:grid;place-items:center;background:#fff;border-radius:12px;padding:12px;width:220px;height:220px;margin:0 auto}
 .qr svg{width:196px;height:196px}
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--tabs) + var(--sab) + 16px);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;z-index:50;font-size:.92rem;max-width:calc(100% - 32px)}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--tabs) + var(--sab) + 16px);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;z-index:50;font-size:.92rem;width:max-content;max-width:calc(100% - 32px);pointer-events:none}
+/* Keep toasts above the Finish bar and rest timer instead of on top of them */
+body:has(.actionbar) .toast{bottom:calc(var(--tabs) + var(--sab) + 88px)}
+body:has(main.resting) .toast{bottom:calc(var(--tabs) + var(--sab) + 80px)}
+body:has(main.resting .actionbar) .toast{bottom:calc(var(--tabs) + var(--sab) + 152px)}
 .pr-flag{color:var(--g);font-weight:700;font-size:.8rem;letter-spacing:.05em;text-transform:uppercase}
 .welcome h1{font-size:2.4rem}
 /* Pixel avatars (Blake = a, Lauren = b) */
