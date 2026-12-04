@@ -1,4 +1,4 @@
-import { CATS, CAT_ORDER, LIFT_CATS, EQ, EQ_GROUPS, HOME_EQ, WHERE, EX, EXM } from "./exercises.js";
+import { CATS, CAT_ORDER, LIFT_CATS, EQ, EQ_GROUPS, HOME, WHERE, EX, EXM } from "./exercises.js";
 import { firebaseConfig } from "./config.js";
 import { catIcon } from "./cat-icons.js";
 
@@ -39,6 +39,8 @@ const IC = {
   machine:'<rect x="4" y="3" width="10" height="18" rx="1"/><path d="M4 8h10M4 12h10M4 16h10M19 3v18M19 8h-5"/>',
   cable:'<path d="M4 3h16M12 3v4"/><circle cx="12" cy="9" r="2"/><path d="M12 11v6M8 20l4-3 4 3"/>',
   bodyweight:'<circle cx="12" cy="4.5" r="2"/><path d="M5 9h14M12 9v6M12 15l-4 6M12 15l4 6"/>',
+  band:'<path d="M6 4c-3 5-3 11 0 16M18 4c3 5 3 11 0 16M6 4h12M6 20h12"/>',
+  tool:'<path d="M3 8h18M6 8v2M18 8v2M12 8v7"/><circle cx="12" cy="18" r="3"/>',
   legs:'<path d="M3 7h18M4.5 5v4M19.5 5v4"/><circle cx="12" cy="4" r="1.8"/><path d="M12 7v5"/><path d="M12 12l-4.5 2 1.5 6.5M12 12l4.5 2-1.5 6.5"/><path d="M7.5 20.5h3M13.5 20.5h3"/>',
   chest:'<path d="M2.5 6.5h19M4.5 4.5v4M19.5 4.5v4"/><path d="M8 6.5v3.5l1.5 2M16 6.5v3.5l-1.5 2"/><circle cx="12" cy="11.5" r="1.6"/><path d="M3 15h18M6 15v5M18 15v5"/>',
   back:'<path d="M3 3.5h18"/><path d="M7 3.5l2.2 5.5M17 3.5l-2.2 5.5"/><circle cx="12" cy="7.5" r="2"/><path d="M8.5 11h7l-1.2 5.5h-4.6z"/><path d="M10 16.5l-.5 4.5M14 16.5l.5 4.5"/>',
@@ -56,7 +58,7 @@ const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${IC[n] |
 const mi = n => `<svg class="mi" viewBox="0 0 24 24" aria-hidden="true">${IC[n] || ""}</svg>`;
 const eqPill = eq => `<span class="pill">${mi(eq)}${EQ[eq]}</span>`;
 
-const APP_VERSION = 16; // keep in step with CACHE in sw.js
+const APP_VERSION = 17; // keep in step with CACHE in sw.js
 
 /* ================= Utils ================= */
 const $ = s => document.querySelector(s);
@@ -272,10 +274,11 @@ function optState(a, cat, opt) { const rank = { g: 3, y: 2, r: 1, l: 0 }; let b 
 function buildPlan(p) {
   const rnd = rng(dstr(Date.now()) + p.cat + p.salt);
   const home = p.where === "home";
-  const allowed = home ? HOME_EQ : p.eqs.flatMap(g => EQ_GROUPS[g].eq);
-  let pool = EX.filter(e => e.cat === p.cat && p.opts.includes(e.opt) && allowed.includes(e.eq));
+  const allowed = p.eqs.flatMap(g => EQ_GROUPS[g].eq);
+  const ok = e => home ? HOME.has(e.id) : allowed.includes(e.eq);
+  let pool = EX.filter(e => e.cat === p.cat && p.opts.includes(e.opt) && ok(e));
   // At home, widen the focus areas rather than adding equipment you don't have.
-  if (pool.length < p.n) pool = home ? EX.filter(e => e.cat === p.cat && HOME_EQ.includes(e.eq)) : EX.filter(e => e.cat === p.cat && p.opts.includes(e.opt));
+  if (pool.length < p.n) pool = home ? EX.filter(e => e.cat === p.cat && HOME.has(e.id)) : EX.filter(e => e.cat === p.cat && p.opts.includes(e.opt));
   const score = e => { let s = rnd() * 2.2 + (e.t === "c" ? .35 : 0); for (const a of p.athletes) { const st = badge(a, e.id).s; s += st === "r" ? 1.5 : st === "y" ? 1.1 : st === "l" ? .5 : -.7; } return s; };
   const extra = [...new Set(pool.map(e => e.opt))].filter(o => !p.opts.includes(o));
   const by = {}; [...p.opts, ...extra].forEach(o => { by[o] = pool.filter(e => e.opt === o).map(e => ({ id: e.id, s: score(e) })).sort((x, y) => y.s - x.s); });
@@ -290,7 +293,7 @@ function newPlan(cat, force) {
   const p = { cat, opts: Object.keys(CATS[cat].opts), eqs: Object.keys(EQ_GROUPS), n: cat === "cardio" ? Math.min(3, (prefs && prefs.n) || 2) : Math.max(3, (prefs && prefs.n) || 5), athletes: (prefs && prefs.athletes) || ["a", "b"], salt: 0, force: force ? [force] : [], where: lsGet("spotme.where", "gym") };
   p.items = buildPlan(p); return p;
 }
-const alternatives = (id, exclude, where) => { const ex = EXM[id]; return EX.filter(e => e.id !== id && e.cat === ex.cat && !(exclude || []).includes(e.id) && (where !== "home" || HOME_EQ.includes(e.eq))).sort((x, y) => (x.opt === ex.opt ? 0 : 1) - (y.opt === ex.opt ? 0 : 1) || (x.t === ex.t ? 0 : 1) - (y.t === ex.t ? 0 : 1)); };
+const alternatives = (id, exclude, where) => { const ex = EXM[id]; return EX.filter(e => e.id !== id && e.cat === ex.cat && !(exclude || []).includes(e.id) && (where !== "home" || HOME.has(e.id))).sort((x, y) => (x.opt === ex.opt ? 0 : 1) - (y.opt === ex.opt ? 0 : 1) || (x.t === ex.t ? 0 : 1) - (y.t === ex.t ? 0 : 1)); };
 
 /* ================= App state & routing ================= */
 const state = { view: lsGet("spotme.me", "a"), plan: lsGet("spotme.plan", null), openHist: null, confirmDel: null, confirmDiscard: false, libQ: "", libC: "", progEx: null, showTable: false, rest: null, bFilter: "all", histMode: lsGet("spotme.histMode", "cal"), calMonth: null, calDay: null };
@@ -353,8 +356,9 @@ function vTrain() {
   if (act) { const n = ["a", "b"].reduce((s, x) => s + volume(act, x).n, 0); h += `<div class="resume"><div><div class="eyebrow">Workout in progress</div><h3>${esc(catTitle(act))}</h3><div class="num" style="opacity:.75;font-size:.9rem"><span ${elapsedAttrs(act)}></span>${act.pausedAt ? " · Paused" : ""} · ${n} sets logged</div></div><a class="btn block" href="#workout">${ic("play")}Resume workout</a></div>`; }
   else if (state.plan) h += `<div class="resume"><div><div class="eyebrow">Planned</div><h3>${esc(CATS[state.plan.cat].n)}</h3><div style="opacity:.75;font-size:.9rem">${state.plan.items.length} exercises ready</div></div><a class="btn block" href="#plan">${ic("list")}Open plan</a></div>`;
   const sug = suggestCat(a);
+  const atHome = lsGet("spotme.where", "gym") === "home";
   h += `<section>${pageTitle("train", "bolt", "Pick a workout", gearBtn())}${whereSeg()}<div class="cats">` + CAT_ORDER.map(c => {
-    const cc = catCounts(a, c), tot = EX.filter(e => e.cat === c).length, last = catLast(a, c);
+    const cc = catCounts(a, c), tot = EX.filter(e => e.cat === c && (!atHome || HOME.has(e.id))).length, last = catLast(a, c);
     const parts = []; if (cc.r) parts.push(`${cc.r} overdue`); if (cc.y) parts.push(`${cc.y} due`); if (cc.g) parts.push(`${cc.g} fresh`);
     return `<button class="cat${c === sug ? " next" : ""}" data-act="cat" data-c="${c}">${c === sug ? '<span class="flag">Up next</span>' : ""}<span class="ci">${catIcon(c, 44)}</span><span><b>${CATS[c].n}</b><div class="sub">${last ? "Last done " + agoText(last) : "Not done yet"} · ${tot} moves${parts.length ? "<br>" + parts.join(" · ") : ""}</div>
     <div class="fbar" aria-hidden="true">${["g", "y", "r", "l"].map(k => cc[k] ? `<i class="${k}" style="flex:${cc[k]}"></i>` : "").join("")}</div></span><span class="chev">${ic("chev")}</span></button>`;

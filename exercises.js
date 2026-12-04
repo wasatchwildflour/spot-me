@@ -9,11 +9,32 @@ export const CATS = {
 };
 export const CAT_ORDER = ["back", "legs", "arms", "chest", "shoulders", "cardio"];
 export const LIFT_CATS = ["back", "legs", "arms", "chest", "shoulders"];
-export const EQ = { barbell: "Barbell", dumbbell: "Dumbbells", machine: "Machine", cable: "Cable", bodyweight: "Bodyweight", cardio: "Cardio machine" };
-export const EQ_GROUPS = { free: { n: "Free weights", eq: ["barbell", "dumbbell"] }, machine: { n: "Machines", eq: ["machine"] }, cable: { n: "Cables", eq: ["cable"] }, bodyweight: { n: "Bodyweight", eq: ["bodyweight"] }, cardio: { n: "Cardio machines", eq: ["cardio"] } };
-// Home gym equipment. Placeholder until the real home equipment list is added.
-export const HOME_EQ = ["dumbbell", "bodyweight"];
+export const EQ = { barbell: "Barbell", dumbbell: "Dumbbells", machine: "Machine", cable: "Cable", bodyweight: "Bodyweight", band: "Bands", tool: "Accessory", cardio: "Cardio machine" };
+export const EQ_GROUPS = { free: { n: "Free weights", eq: ["barbell", "dumbbell"] }, machine: { n: "Machines", eq: ["machine"] }, cable: { n: "Cables", eq: ["cable"] }, bodyweight: { n: "Bodyweight", eq: ["bodyweight", "band", "tool"] }, cardio: { n: "Cardio machines", eq: ["cardio"] } };
+
+/* Home gym (from photos, Dec 2026): power rack with a multi-grip pull-up bar, safety arms and a
+   plate-loaded single-cable pulley (high and low); Olympic barbell, standard bar, EZ curl bar and
+   plates; adjustable dumbbells (about 5 to 50 lb); adjustable flat/incline/decline bench; a bench
+   press bench with a leg extension / leg curl attachment; cable handles (D-handles, V-handle,
+   straight bar, rope, ankle straps); resistance bands; wrist roller; dip belt; jump rope; a bike
+   on an indoor trainer. No dip station, leg press, 45° back extension or two-sided cable crossover. */
+export const HOME = new Set([
+  // Chest
+  "bb-bench", "db-bench", "pushup", "incline-bb", "incline-db", "decline-press", "decline-db", "db-fly", "sa-cable-fly", "band-press",
+  // Back
+  "lat-pulldown", "pullup", "chinup", "cg-pulldown", "sa-pulldown", "straight-arm", "seated-row", "bb-row", "db-row", "deadlift", "rack-pull", "good-morning", "shrug", "bb-shrug", "farmer",
+  // Shoulders
+  "ohp", "db-shoulder", "arnold", "front-raise", "lat-raise", "cable-lat", "upright", "face-pull", "db-reverse-fly", "band-pull-apart",
+  // Arms
+  "bb-curl", "db-curl", "incline-curl", "cable-curl", "conc-curl", "pushdown", "bar-pushdown", "oh-ext", "skull", "cgbp", "db-kickback", "hammer", "reverse-curl", "wrist-curl", "wrist-roller",
+  // Legs
+  "squat", "goblet", "split-squat", "lunge", "leg-ext", "lying-curl", "rdl", "db-rdl", "pull-through", "hip-thrust", "kickback", "step-up", "sumo", "db-calf", "bb-calf",
+  // Cardio (the bike is the road bike on the trainer)
+  "bike", "bike-sprints", "outdoor-run", "jump-rope", "burpees", "mtn-climbers", "step-climb",
+]);
 export const WHERE = {
+  band: "The band or stretching area. Anchor long bands to a rack or post.",
+  tool: "The accessory shelf or rack near the cables and free weights.",
   barbell: "Squat racks, bench stations or a platform in the free-weight area.",
   dumbbell: "The dumbbell racks; grab a bench if the move needs one.",
   machine: "The selectorized or plate-loaded machine lines. Set the seat and pads before your first set.",
@@ -73,6 +94,15 @@ X("pec-deck","Pec Deck Fly","chest","fly","machine","i","Chest",
 X("db-fly","Incline Dumbbell Fly","chest","fly","dumbbell","i","Chest, upper chest",
 ["Lie on a bench set to about 30° with dumbbells over your chest, palms facing in.","With a slight elbow bend, open your arms wide in an arc.","Stop at a deep stretch, about level with the bench.","Bring them back up the same arc and squeeze."],
 ["Light weight, slow tempo","Elbows soft but fixed"],"Going too heavy and pressing instead of flying.");
+X("decline-db","Decline Dumbbell Press","chest","lower","dumbbell","c","Lower chest, triceps",
+["Set an adjustable bench to a slight decline and hook your feet under the leg pad.","Hold the dumbbells on your thighs, then lie back and bring them to chest level.","Press up over your lower chest until your arms are straight.","Lower slowly until you feel a stretch, then press again.","When done, bring the bells to your chest and sit up carefully before setting them down."],
+["Small decline is plenty","Elbows about 45° from your sides"],"Dropping the dumbbells off to the sides at the end of the set.");
+X("sa-cable-fly","Single-Arm Cable Fly","chest","fly","cable","i","Chest",
+["Set the pulley at shoulder height with a D-handle and stand side-on to it.","Hold the handle with the near arm out wide, soft bend in the elbow.","Sweep your hand across in front of your chest past the midline.","Let it open back slowly to a stretch. Finish one side, then turn around."],
+["Works on a single pulley","Elbow angle stays fixed"],"Rotating your whole torso to move the weight.");
+X("band-press","Band Chest Press","chest","mid","band","c","Chest, triceps",
+["Wrap a handled band around a rack upright at chest height and face away from it.","Hold a handle in each hand at chest level, elbows bent.","Step forward until the band has tension.","Press both hands forward until your arms are straight, then return slowly."],
+["Good finisher after heavy pressing","Staggered stance for balance"],"Letting the band snap your hands back.");
 
 /* ============ BACK ============ */
 X("lat-pulldown","Lat Pulldown","back","width","cable","c","Lats, biceps",
@@ -81,6 +111,9 @@ X("lat-pulldown","Lat Pulldown","back","width","cable","c","Lats, biceps",
 X("pullup","Pull-up (Assisted or Bodyweight)","back","width","bodyweight","c","Lats, biceps",
 ["Use a pull-up bar or the assisted pull-up machine (more assist weight makes it easier).","Grip shoulder width, palms facing away, and hang with straight arms.","Pull your chest toward the bar until your chin clears it.","Lower all the way down under control."],
 ["Start each rep by pulling the shoulders down","Note assist weight in the notes"],"Half reps that never reach a full hang.",{bw:1});
+X("chinup","Chin-up","back","width","bodyweight","c","Lats, biceps",
+["Grip the pull-up bar about shoulder width, palms facing you.","Hang with straight arms.","Pull until your chin clears the bar.","Lower all the way down under control."],
+["Add weight with a dip belt once 10 clean reps are easy","Loop a band under your knees to make it easier"],"Kicking the legs to get over the bar.",{bw:1});
 X("cg-pulldown","Close-Grip Pulldown","back","width","cable","c","Lats, biceps",
 ["Attach a V-handle to the pulldown station.","Sit with thighs under the pad, arms straight overhead.","Pull the handle to your upper chest, elbows tight to your sides.","Return slowly to a full stretch."],
 ["Lean back about 15°","Squeeze lats at the bottom"],"Rounding forward at the top and losing the stretch.");
@@ -114,6 +147,9 @@ X("rack-pull","Rack Pull","back","lower","barbell","c","Lower back, traps, glute
 X("back-ext","Back Extension","back","lower","bodyweight","i","Lower back, glutes",
 ["Set the 45° bench so the pad sits just below your hip bones.","Cross your arms over your chest (hold a plate to add weight).","Lower your torso by hinging at the hips.","Raise back up until your body is in a straight line."],
 ["Squeeze glutes at the top","Stop at straight, don't over-arch"],"Hyperextending the lower back.",{bw:1});
+X("good-morning","Barbell Good Morning","back","lower","barbell","c","Lower back, hamstrings, glutes",
+["Set the bar on your upper back in the rack, like a squat, and step back.","Feet hip width, soft bend in the knees.","Push your hips back and lean forward with a flat back until your torso is nearly parallel to the floor.","Drive your hips forward to stand back up."],
+["Start light; this is not a squat-weight move","Set the safety arms just below your bend"],"Rounding the back to get lower.");
 X("shrug","Dumbbell Shrug","back","traps","dumbbell","i","Traps",
 ["Stand tall with heavy dumbbells at your sides.","Lift your shoulders straight up toward your ears.","Pause one second at the top.","Lower slowly."],
 ["Straight up and down","Arms stay straight"],"Rolling the shoulders in circles.");
@@ -161,6 +197,9 @@ X("face-pull","Face Pull","shoulders","rear","cable","i","Rear delts, rotator cu
 X("db-reverse-fly","Bent-Over Reverse Fly","shoulders","rear","dumbbell","i","Rear delts",
 ["Hold light dumbbells and hinge forward until your torso is nearly parallel to the floor.","Let the arms hang with a soft elbow bend.","Raise the dumbbells out to the sides.","Lower slowly."],
 ["Lead with the pinkies","Head neutral"],"Standing up as you lift.");
+X("band-pull-apart","Band Pull-Apart","shoulders","rear","band","i","Rear delts, upper back",
+["Hold a light band in front of your chest with straight arms, hands shoulder width.","Pull the band apart until it touches your chest.","Squeeze your shoulder blades for a second.","Return slowly. Log band color in the weight or notes."],
+["High reps, 15 to 25","Shoulders stay down"],"Shrugging or arching your back.");
 
 /* ============ ARMS ============ */
 X("bb-curl","EZ-Bar Curl","arms","biceps","barbell","i","Biceps",
@@ -211,6 +250,9 @@ X("reverse-curl","Reverse-Grip EZ Curl","arms","forearms","barbell","i","Forearm
 X("wrist-curl","Dumbbell Wrist Curl","arms","forearms","dumbbell","i","Forearm flexors",
 ["Sit with forearms on your thighs, palms up, wrists just past your knees.","Let the dumbbells roll down to your fingertips.","Curl your wrists up as high as you can.","Lower slowly."],
 ["High reps work well","Forearms stay down"],"Lifting the forearms off your legs.");
+X("wrist-roller","Wrist Roller","arms","forearms","tool","i","Forearms, grip",
+["Hang a light plate from the wrist roller's cord.","Stand tall holding the handle at shoulder height with straight arms.","Roll the plate all the way up by turning your wrists, one hand at a time.","Unroll it slowly back down. Up and down counts as one rep."],
+["Arms stay up the whole time","Try both directions"],"Letting the plate drop on the way down.");
 
 /* ============ LEGS ============ */
 X("squat","Barbell Back Squat","legs","quads","barbell","c","Quads, glutes, hamstrings",
@@ -279,6 +321,12 @@ X("seated-calf","Seated Calf Raise","legs","calves","machine","i","Calves (soleu
 X("lp-calf","Leg Press Calf Raise","legs","calves","machine","i","Calves",
 ["Sit in the leg press with the balls of your feet on the bottom edge of the platform.","Keep legs straight but not locked, safeties on.","Push the platform with your toes, then let your heels come back for a stretch."],
 ["Keep the safety handles engaged","Slow and full range"],"Bending the knees to help.");
+X("db-calf","Single-Leg Dumbbell Calf Raise","legs","calves","dumbbell","i","Calves",
+["Stand with the ball of one foot on a plate or step, holding a dumbbell on the same side.","Hold the rack or wall with your other hand for balance.","Lower your heel for a full stretch.","Rise as high as you can and pause. Finish one side, then switch."],
+["Pause top and bottom","Knee straight but not locked"],"Bouncing through short reps.");
+X("bb-calf","Barbell Calf Raise","legs","calves","barbell","i","Calves",
+["Set up in the rack like a squat with the safety arms at shoulder height, balls of your feet on a plate.","Unrack the bar and stand tall.","Lower your heels for a stretch.","Rise onto your toes as high as you can and pause."],
+["Go slow, the balance is tricky","Straight legs"],"Bouncing fast with the bar on your back.");
 
 /* ============ CARDIO ============ */
 // Cardio is logged as minutes (r) with an optional level/speed (w). lo/hi = target minutes.
