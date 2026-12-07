@@ -63,7 +63,7 @@ const eqPill = eq => `<span class="pill">${mi(eq)}${EQ[eq]}</span>`;
 // Equipment and focus pills for an exercise; full-body days also name the muscle group.
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + `<span class="pill">${esc(CATS[ex.cat].opts[ex.opt])}</span>`;
 
-const APP_VERSION = 20; // keep in step with CACHE in sw.js
+const APP_VERSION = 21; // keep in step with CACHE in sw.js
 
 /* ================= Utils ================= */
 const $ = s => document.querySelector(s);
@@ -433,10 +433,6 @@ function gearHint(where) {
   const n = GEAR.filter(([g]) => on.includes(g)).map(([, x]) => x.toLowerCase()), s = n.length > 1 ? n.slice(0, -1).join(", ") + " and " + n[n.length - 1] : n[0];
   return s[0].toUpperCase() + s.slice(1) + " first, then due badges";
 }
-// Google doesn't let apps read its live "how busy" data, so these open the gym in Google Maps,
-// where Popular times shows a Live bar.
-const GYMS = [{ n: "Clinton", q: "VASA Fitness, 2642 N 2000 W, Clinton, UT 84015" }, { n: "Layton", q: "VASA Fitness, 2076 N Main St, Layton, UT 84040" }];
-const busyRow = () => `<div class="busy"><span class="label">VASA busy now?</span><div class="busy-b">${GYMS.map(g => `<a class="btn small" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(g.q)}" target="_blank" rel="noopener" aria-label="VASA ${esc(g.n)} in Google Maps">${ic("pin")}${esc(g.n)}${mi("ext")}</a>`).join("")}</div></div>`;
 // Time of the last checked-off set in a workout (0 if none).
 const lastDone = w => { let t = 0; for (const [, e] of exList(w)) for (const a of ["a", "b"]) for (const s of ((e.log && e.log[a]) || [])) if (s && s.d && +s.t > t) t = +s.t; return t; };
 // Left open long after its last set: someone forgot to tap Finish.
@@ -455,7 +451,7 @@ function vTrain() {
   const sug = suggestCat(a);
   const atHome = lsGet("spotme.where", "gym") === "home";
   // Body weight lives on Stats; this button gets there with the keypad already open.
-  h += `<section>${pageTitle("train", "bolt", "Pick a workout", gearBtn())}<div class="train-bar"><button class="btn small" data-act="weigh">${ic("scale")}Body weight</button>${whereSeg()}</div>${atHome ? "" : gymGear()}${busyRow()}<div class="cats">` + PLAN_ORDER.map(c => {
+  h += `<section>${pageTitle("train", "bolt", "Pick a workout", gearBtn())}<div class="train-bar"><button class="btn small" data-act="weigh">${ic("scale")}Body weight</button>${whereSeg()}</div>${atHome ? "" : gymGear()}<div class="cats">` + PLAN_ORDER.map(c => {
     const cc = catCounts(a, c, atHome), tot = catEx(c).filter(e => !atHome || HOME.has(e.id)).length, last = catLast(a, c);
     const parts = []; if (cc.r) parts.push(`${cc.r} overdue`); if (cc.y) parts.push(`${cc.y} due`); if (cc.g) parts.push(`${cc.g} fresh`);
     return `<button class="cat${c === sug ? " next" : ""}" data-act="cat" data-c="${c}">${c === sug ? '<span class="flag">Up next</span>' : ""}<span class="ci">${catIcon(c, 44)}</span><span><b>${CATS[c].n}</b><div class="sub">${last ? "Last done " + agoText(last) : "Not done yet"} · ${tot} moves${parts.length ? "<br>" + parts.join(" · ") : ""}</div>

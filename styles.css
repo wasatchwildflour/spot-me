@@ -20,7 +20,10 @@
   --danger:#ef6b61; color-scheme:dark}}
 
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html{-webkit-text-size-adjust:100%;background:var(--bg)}
+/* Pages only scroll up and down; nothing can drag the page sideways (clip keeps sticky bars working). */
+html{-webkit-text-size-adjust:100%;background:var(--bg);overflow-x:clip}
+html,body{max-width:100%}
+body{overflow-x:clip}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.45;overscroll-behavior-y:none}
 body::before{content:"";position:fixed;inset:0 0 auto;height:var(--sat);z-index:30;background:var(--surface)}
 button,input,select,textarea{font:inherit;color:inherit;touch-action:manipulation}
@@ -104,18 +107,13 @@ section{display:flex;flex-direction:column;gap:12px}
 .resume .btn{background:var(--hl);color:#15181b;border:0}
 .resume .btn.alt{background:transparent;color:inherit;border:1px solid currentColor}
 .resume .stale{color:inherit;opacity:.85;margin-top:6px}
-/* Train page: gym gear chips and the busy-now links */
-.train-bar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+/* Train page: body weight button, Gym/Home, gym gear chips */
+.train-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
 .train-bar .where-seg{align-self:center}
 .gear-row{display:flex;flex-direction:column;gap:6px}
 .gear-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 .gear-t{border:1px solid var(--line);background:var(--surface);border-radius:10px;min-height:54px;padding:6px 2px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:.76rem;font-weight:700;line-height:1.1;text-align:center;color:var(--muted)}
 .gear-t[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
-.busy{display:flex;align-items:center;gap:10px}
-.busy .label{flex:none}
-.busy-b{flex:1;min-width:0;display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.busy .btn{min-height:40px;padding:6px 8px;gap:5px}
-.busy .btn svg.mi{opacity:.6}
 
 /* category cards */
 .cats{display:flex;flex-direction:column;gap:10px}
