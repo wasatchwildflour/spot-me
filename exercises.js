@@ -6,9 +6,14 @@ export const CATS = {
   chest:     { n: "Chest",     opts: { upper: "Upper", mid: "Middle", lower: "Lower", fly: "Flys" } },
   shoulders: { n: "Shoulders", opts: { front: "Front", side: "Side", rear: "Rear" } },
   cardio:    { n: "Cardio",    opts: { steady: "Steady", hiit: "Intervals", climb: "Climb" } },
+  // Full body has no exercises of its own: its "focus areas" are the five lifting groups,
+  // and a plan takes one move from each in turn.
+  full:      { n: "Full body", opts: { legs: "Legs", back: "Back", chest: "Chest", shoulders: "Shoulders", arms: "Arms" } },
 };
 export const CAT_ORDER = ["back", "legs", "arms", "chest", "shoulders", "cardio"];
 export const LIFT_CATS = ["back", "legs", "arms", "chest", "shoulders"];
+// Workout cards on the Train page (CAT_ORDER stays the list of real exercise groups).
+export const PLAN_ORDER = [...LIFT_CATS, "full", "cardio"];
 export const EQ = { barbell: "Barbell", dumbbell: "Dumbbells", machine: "Machine", cable: "Cable", bodyweight: "Bodyweight", band: "Bands", tool: "Accessory", cardio: "Cardio machine" };
 export const EQ_GROUPS = { free: { n: "Free weights", eq: ["barbell", "dumbbell"] }, machine: { n: "Machines", eq: ["machine"] }, cable: { n: "Cables", eq: ["cable"] }, bodyweight: { n: "Bodyweight", eq: ["bodyweight", "band", "tool"] }, cardio: { n: "Cardio machines", eq: ["cardio"] } };
 
@@ -26,7 +31,7 @@ export const HOME = new Set([
   // Shoulders
   "ohp", "db-shoulder", "arnold", "front-raise", "lat-raise", "cable-lat", "upright", "face-pull", "db-reverse-fly", "band-pull-apart",
   // Arms
-  "bb-curl", "db-curl", "incline-curl", "cable-curl", "conc-curl", "pushdown", "bar-pushdown", "oh-ext", "skull", "cgbp", "db-kickback", "hammer", "reverse-curl", "wrist-curl", "wrist-roller",
+  "bb-curl", "db-curl", "incline-curl", "cable-curl", "conc-curl", "pushdown", "bar-pushdown", "oh-ext", "skull", "cgbp", "db-kickback", "hammer", "rope-hammer", "reverse-curl", "wrist-curl", "wrist-roller",
   // Legs
   "squat", "goblet", "split-squat", "lunge", "leg-ext", "lying-curl", "rdl", "db-rdl", "pull-through", "hip-thrust", "kickback", "step-up", "sumo", "db-calf", "bb-calf",
   // Cardio (the bike is the road bike on the trainer)
@@ -147,6 +152,9 @@ X("rack-pull","Rack Pull","back","lower","barbell","c","Lower back, traps, glute
 X("back-ext","Back Extension","back","lower","bodyweight","i","Lower back, glutes",
 ["Set the 45° bench so the pad sits just below your hip bones.","Cross your arms over your chest (hold a plate to add weight).","Lower your torso by hinging at the hips.","Raise back up until your body is in a straight line."],
 ["Squeeze glutes at the top","Stop at straight, don't over-arch"],"Hyperextending the lower back.",{bw:1});
+X("back-ext-machine","Back Extension Machine","back","lower","machine","i","Lower back, glutes, hamstrings",
+["Set the seat so the back pad sits across your shoulder blades and your feet are flat on the platform.","Sit tall, fasten the belt if there is one, and cross your arms or hold the handles.","Push back into the pad by extending through your hips and lower back.","Stop just past upright, then let the pad bring you forward slowly."],
+["Move from the hips, not only the low back","Smooth tempo, no bouncing at the front"],"Throwing the weight back with momentum or arching hard at the end.");
 X("good-morning","Barbell Good Morning","back","lower","barbell","c","Lower back, hamstrings, glutes",
 ["Set the bar on your upper back in the rack, like a squat, and step back.","Feet hip width, soft bend in the knees.","Push your hips back and lean forward with a flat back until your torso is nearly parallel to the floor.","Drive your hips forward to stand back up."],
 ["Start light; this is not a squat-weight move","Set the safety arms just below your bend"],"Rounding the back to get lower.");
@@ -156,6 +164,9 @@ X("shrug","Dumbbell Shrug","back","traps","dumbbell","i","Traps",
 X("bb-shrug","Barbell Shrug","back","traps","barbell","i","Traps",
 ["Set the bar in a rack at mid-thigh height and grip just outside your legs.","Stand tall holding the bar.","Shrug straight up and pause.","Lower slowly."],
 ["Use straps if your grip gives out first","Big pause at the top"],"Bending the elbows to help.");
+X("smith-shrug","Smith Machine Shrug","back","traps","machine","i","Upper traps",
+["Set the Smith bar at mid-thigh height.","Stand close, grip just outside your thighs and rotate the hooks to unrack.","Shrug your shoulders straight up toward your ears.","Hold for a second at the top, then lower all the way.","Rotate the bar back onto the hooks when you're done."],
+["Straight up and down, no rolling","Arms stay long; the traps do the work"],"Rolling the shoulders in circles or bending the elbows to help.");
 X("farmer","Farmer's Carry","back","traps","dumbbell","i","Traps, grip, core",
 ["Pick up heavy dumbbells, one in each hand.","Stand tall, shoulders back.","Walk with short, quick steps for the target time.","Set them down with a flat back."],
 ["Log seconds in the reps field","Don't let the weights swing"],"Leaning or shuffling with a rounded back.",{time:1});
@@ -244,6 +255,9 @@ X("db-kickback","Dumbbell Kickback","arms","triceps","dumbbell","i","Triceps",
 X("hammer","Hammer Curl","arms","forearms","dumbbell","i","Brachialis, forearms, biceps",
 ["Hold dumbbells at your sides, palms facing each other.","Curl them up keeping the neutral grip.","Pause, then lower slowly."],
 ["Builds arm thickness","Wrists straight"],"Using body swing.");
+X("rope-hammer","Rope Hammer Curl","arms","forearms","cable","i","Brachialis, forearms, biceps",
+["Clip a rope to a low pulley.","Face the stack and hold the rope ends with your palms facing each other.","Curl up with your elbows pinned at your sides.","Squeeze at the top, then lower slowly to straight arms."],
+["Thumbs up the whole time","Elbows stay still"],"Swinging your body or letting the elbows drift forward.");
 X("reverse-curl","Reverse-Grip EZ Curl","arms","forearms","barbell","i","Forearms, brachialis",
 ["Hold an EZ bar with palms facing down, hands shoulder width.","Elbows pinned to your sides.","Curl up to shoulder height.","Lower slowly."],
 ["Lighter than normal curls","Keep wrists flat"],"Letting the wrists bend back.");
