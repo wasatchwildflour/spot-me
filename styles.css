@@ -495,13 +495,14 @@ h2 .cat-ic{flex:none}
 .page-h .hint{white-space:nowrap}
 .gear{position:relative;flex:none}
 .gear svg.i,.weigh-btn svg.i{width:24px;height:24px}
-/* Train header: body weight + settings icons side by side; the title shrinks on narrow phones
-   instead of wrapping ("Pick a workout" is about 6.2 × the font size wide). */
+/* Train header: Gym/Home switch on the left, body weight + settings icons on the right. */
 .weigh-btn{flex:none}
-.page-h:has(.weigh-btn){gap:6px}
+.train-h{gap:6px}
+.train-h .sp{flex:1}
+.train-h .where-seg{align-self:center;flex:none}
 .page-h .weigh-btn,.page-h .weigh-btn+.gear{width:40px}
 .page-h .weigh-btn+.gear{margin-left:-6px}
-.page-h:has(.weigh-btn) .pt{font-size:min(2rem,calc((100vw - 172px) / 6.2))}
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .gear .sync{position:absolute;top:7px;right:7px;border:2px solid var(--bg)}
 .tabs a[aria-current="page"][data-tab="train"] svg.i{color:#d9a400} .tabs a[aria-current="page"][data-tab="food"] svg.i{color:var(--pc-food)} .tabs a[aria-current="page"][data-tab="badges"] svg.i{color:var(--pc-badges)} .tabs a[aria-current="page"][data-tab="history"] svg.i{color:var(--pc-history)} .tabs a[aria-current="page"][data-tab="progress"] svg.i{color:var(--pc-stats)} .tabs a[aria-current="page"][data-tab="library"] svg.i{color:var(--pc-moves)}
 @media (prefers-color-scheme:dark){.tabs a[aria-current="page"][data-tab="train"] svg.i{color:var(--pc-train)}}

@@ -53,7 +53,8 @@ const IC = {
   music:'<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
   home:'<path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6"/>',
   ext:'<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>',
-  scale:'<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7.5 10.5a6.4 6.4 0 0 1 9 0M12 13l1.6-3.4"/>',
+  // Bathroom scale: dial up top, two footpads below.
+  scale:'<rect x="3" y="3" width="18" height="18" rx="3.5"/><path d="M8.5 9.5a3.5 3.5 0 0 1 7 0zM12 9.5l1.3-2.2"/><rect x="6.5" y="12.5" width="4" height="5.5" rx="2"/><rect x="13.5" y="12.5" width="4" height="5.5" rx="2"/>',
   backspace:'<path d="M21 5H9l-6 7 6 7h12z"/><path d="M12 9l6 6M18 9l-6 6"/>',
   next:'<path d="M5 12h14M13 6l6 6-6 6"/>',
   food:'<path d="M6 3v6a2 2 0 0 0 4 0V3M8 3v18M18 21V3c-2.4 1.4-3.8 4.2-3.8 7.8 0 1.5 1 2.7 2.5 2.7H18"/>',
@@ -69,7 +70,7 @@ const eqPill = eq => `<span class="pill">${mi(eq)}${EQ[eq]}</span>`;
 // Equipment and focus pills for an exercise; full-body days also name the muscle group.
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + `<span class="pill">${esc(CATS[ex.cat].opts[ex.opt])}</span>`;
 
-const APP_VERSION = 25; // keep in step with CACHE in sw.js
+const APP_VERSION = 26; // keep in step with CACHE in sw.js
 // The Food tab (food log, barcode scanning, plate photos) is switched off for now; the user asked on
 // 2026-12-07. Set this to true to bring it back. Food already logged stays in Firestore and in backups.
 const FOOD_ON = false;
@@ -517,7 +518,7 @@ const gearBtn = () => `<button class="icon-btn gear" data-act="settings" aria-la
 function whereSeg() { const where = lsGet("spotme.where", "gym"); return `<div class="seg where-seg" role="group" aria-label="Where you're training">${[["gym", "Gym", "dumbbell"], ["home", "Home", "home"]].map(([k, n, i]) => `<button data-act="where" data-w="${k}" aria-pressed="${where === k}">${ic(i)}<span class="t">${n}</span></button>`).join("")}</div>`; }
 // Which gear plans and swaps reach for first at the gym.
 // Turned-off gear only fills plan spots nothing else can.
-function gymGear() { const on = gymEqs(); return `<div class="gear-row"><span class="label">Gym gear first</span><div class="gear-grid" role="group" aria-label="Gear that gym plans and swaps use first">${GEAR.map(([g, n]) => `<button class="gear-t" data-act="gym-eq" data-g="${g}" aria-pressed="${on.includes(g)}">${ic(EQ_GROUPS[g].eq[0])}<span>${n}</span></button>`).join("")}</div></div>`; }
+function gymGear() { const on = gymEqs(); return `<div class="gear-row"><span class="label">Equipment</span><div class="gear-grid" role="group" aria-label="Gear that gym plans and swaps use first">${GEAR.map(([g, n]) => `<button class="gear-t" data-act="gym-eq" data-g="${g}" aria-pressed="${on.includes(g)}">${ic(EQ_GROUPS[g].eq[0])}<span>${n}</span></button>`).join("")}</div></div>`; }
 // "Machines, cables and bodyweight first, then due badges" for the plan screen.
 function gearHint(where) {
   if (where === "home") return "Home gear only. Due badges first";
@@ -544,7 +545,8 @@ function vTrain() {
   const atHome = lsGet("spotme.where", "gym") === "home";
   // Body weight lives on Stats; the scale icon gets there with the keypad already open.
   const weighBtn = `<button class="icon-btn weigh-btn" data-act="weigh" aria-label="Log body weight" title="Log body weight">${ic("scale")}</button>`;
-  h += `<section>${pageTitle("train", "bolt", "Pick a workout", weighBtn + gearBtn())}<div class="train-bar">${whereSeg()}</div>${atHome ? "" : gymGear()}<div class="cats">` + PLAN_ORDER.map(c => {
+  // No visible title here: the Gym/Home switch leads the header, body weight + settings on the right.
+  h += `<section><div class="page-h train-h"><h1 class="sr-only">Pick a workout</h1>${whereSeg()}<span class="sp"></span>${weighBtn + gearBtn()}</div>${atHome ? "" : gymGear()}<div class="cats">` + PLAN_ORDER.map(c => {
     const cc = catCounts(a, c, atHome), tot = catEx(c).filter(e => !atHome || HOME.has(e.id)).length, last = catLast(a, c);
     const parts = []; if (cc.r) parts.push(`${cc.r} overdue`); if (cc.y) parts.push(`${cc.y} due`); if (cc.g) parts.push(`${cc.g} fresh`);
     return `<button class="cat${c === sug ? " next" : ""}" data-act="cat" data-c="${c}">${c === sug ? '<span class="flag">Up next</span>' : ""}<span class="ci">${catIcon(c, 44)}</span><span><b>${CATS[c].n}</b><div class="sub">${last ? "Last done " + agoText(last) : "Not done yet"} · ${tot} moves${parts.length ? "<br>" + parts.join(" · ") : ""}</div>
