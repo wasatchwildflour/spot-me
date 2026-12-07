@@ -67,7 +67,7 @@ const eqPill = eq => `<span class="pill">${mi(eq)}${EQ[eq]}</span>`;
 // Equipment and focus pills for an exercise; full-body days also name the muscle group.
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + `<span class="pill">${esc(CATS[ex.cat].opts[ex.opt])}</span>`;
 
-const APP_VERSION = 22; // keep in step with CACHE in sw.js
+const APP_VERSION = 23; // keep in step with CACHE in sw.js
 
 /* ================= Utils ================= */
 const $ = s => document.querySelector(s);
@@ -85,8 +85,8 @@ const fmtN = n => Math.round(n).toLocaleString();
 const fmtK = v => v >= 1000 ? (v / 1000).toFixed(v >= 100000 ? 0 : 1).replace(/\.0$/, "") + "k" : fmtN(v);
 const fmtTime = ms => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const fmtW = w => w == null || w === "" ? "BW" : (+w % 1 ? (+w).toFixed(1) : String(+w));
-// Weights are always stored in lb. An exercise can be shown and typed in kg instead (machines
-// labeled in kg); kg typed in is stored as lb to 3 decimals, so it reads back exactly.
+// Weights are always stored in lb, and every weight shows both units. A set typed in kg (machines
+// labeled in kg) is marked u: "kg" and stored as lb to 3 decimals, so it reads back exactly.
 const LB = 2.20462262;
 const r2 = v => Math.round(v * 100) / 100, r1 = v => Math.round(v * 10) / 10;
 const toU = (lb, u) => u === "kg" ? r2(+lb / LB) : r2(+lb);
@@ -105,7 +105,7 @@ function numOrNull(v) { v = String(v).trim().replace(",", "."); if (v === "") re
 
 /* ================= Settings & Store ================= */
 const GOALS = { strength: { n: "Strength", c: [4, 4, 6], i: [3, 8, 10] }, muscle: { n: "Build muscle", c: [3, 6, 10], i: [3, 10, 15] }, tone: { n: "Tone & endurance", c: [3, 12, 15], i: [3, 15, 20] } };
-// units: exercise id -> "kg" for exercises shown in kg. gymEq: equipment groups plans and swaps
+// units: no longer read (v23 put the unit on each set); older versions of the app still use it. gymEq: equipment groups plans and swaps
 // use first at the gym (free weights are mostly for home). bwUnit: person -> "kg" for body weight.
 const defaultSettings = () => ({ athletes: { a: { name: "Blake", goal: "muscle" }, b: { name: "Lauren", goal: "muscle" } }, rest: 90, bar: 45, yellow: 7, red: 14, units: {}, gymEq: ["machine", "cable", "bodyweight"], bwUnit: {} });
 const normSettings = s => deepMerge(defaultSettings(), clone(s || {}));
@@ -304,10 +304,13 @@ const activeWorkout = () => { const open = openWorkouts(); return open.find(w =>
 const exList = w => Object.entries(w.ex || {}).filter(([, v]) => v && !v.removed && EXM[v.id]).sort((a, b) => (a[1].o || 0) - (b[1].o || 0));
 const workSets = (e, a) => ((e.log && e.log[a]) || []).filter(s => s && s.d && !s.wu && +s.r > 0);
 const metric = (ex, s) => ex.time || ex.cardio ? (+s.r || 0) : (!(+s.w) ? (+s.r || 0) : e1rm(+s.w, +s.r));
-// Which unit an exercise's weights are shown and typed in (shared by both phones).
-const wUnit = ex => ex && !ex.cardio && S().units && S().units[ex.id] === "kg" ? "kg" : "lb";
-// One logged set as text: "135×8" for lifts, "27.5 kg×10" for kg exercises, "20 min · lvl 6" for cardio.
-const fmtSet = (ex, s) => ex && ex.cardio ? `${s.r != null ? s.r : "?"} min${s.w ? " · lvl " + fmtW(s.w) : ""}` : `${s.w != null && s.w !== "" ? fmtU(s.w, wUnit(ex)) + (wUnit(ex) === "kg" ? " kg" : "") + "×" : ""}${s.r != null ? s.r : ""}`;
+// The unit a set's weight was typed in: lb unless it was switched to kg on the pad.
+const setU = (ex, s) => ex && !ex.cardio && s && s.u === "kg" ? "kg" : "lb";
+const putU = (s, u) => { if (u === "kg") s.u = "kg"; else delete s.u; };
+// A weight in the other unit, for the second line: "61.2 kg" under 135 lb, "110.2 lb" under 50 kg.
+const otherU = (n, u) => u === "kg" ? fmtW(r1(n * LB)) + " lb" : fmtW(r1(n / LB)) + " kg";
+// One logged set as text: "135×8" for lifts, "27.5 kg×10" for sets typed in kg, "20 min · lvl 6" for cardio.
+const fmtSet = (ex, s) => { if (ex && ex.cardio) return `${s.r != null ? s.r : "?"} min${s.w ? " · lvl " + fmtW(s.w) : ""}`; const u = setU(ex, s); return `${s.w != null && s.w !== "" ? fmtU(s.w, u) + (u === "kg" ? " kg" : "") + "×" : ""}${s.r != null ? s.r : ""}`; };
 const unitOf = t => t.unit === "sec" ? "sec" : t.unit === "min" ? "min" : "reps";
 function target(ex, a) { if (ex.cardio) return { sets: 1, lo: ex.lo || 15, hi: ex.hi || 30, unit: "min" }; if (ex.time) return { sets: 3, lo: 30, hi: 60, unit: "sec" }; const g = GOALS[goalOf(a)][ex.t === "c" ? "c" : "i"]; return { sets: g[0], lo: g[1], hi: g[2], unit: "reps" }; }
 
@@ -345,16 +348,17 @@ function suggest(a, ex, excludeId) {
   }
   const tgt = `${t.sets} × ${t.lo}–${t.hi}${t.unit === "sec" ? " sec" : ""}`;
   if (!lp) return { w: null, tgt, last: null, tip: ex.time ? "First time: hold as long as you can with good form." : "First time: pick a weight you could lift " + (t.hi + 2) + " times." };
-  const u = wUnit(ex), ul = u === "kg" ? "kg" : "lb";
   const top = Math.max(...lp.sets.map(s => +s.w || 0)); const atTop = lp.sets.filter(s => Math.abs((+s.w || 0) - top) < .01);
-  const hitAll = atTop.every(s => +s.r >= t.hi); const last = lp.sets.map(s => `${fmtU(s.w, u)}${u === "kg" && s.w != null ? " kg" : ""}×${s.r}`).join(", ");
-  if (ex.time) return { w: top || null, tgt, last, tip: hitAll ? "You hit the full time. Add 10 seconds or more weight." : "Beat last time by a few seconds." };
+  // The suggestion stays in the unit last time's top set was typed in (lb unless it was kg).
+  const u = setU(ex, atTop[0]), ul = u === "kg" ? "kg" : "lb";
+  const hitAll = atTop.every(s => +s.r >= t.hi); const last = lp.sets.map(s => { const su = setU(ex, s); return `${fmtU(s.w, su)}${su === "kg" && s.w != null ? " kg" : ""}×${s.r}`; }).join(", ");
+  if (ex.time) return { w: top || null, u, tgt, last, tip: hitAll ? "You hit the full time. Add 10 seconds or more weight." : "Beat last time by a few seconds." };
   if (!top) return { w: null, tgt, last, tip: hitAll ? "Top of the range. Add weight or reps." : "Add a rep to each set." };
   const big = ex.eq === "barbell" && ex.t === "c" && ex.cat === "legs", small = ex.eq === "dumbbell" && ex.t === "i";
   // kg machines step 2.5 kg (5 kg for heavy barbell legs, 1 kg for small dumbbell moves).
   const next = u === "kg" ? fromU(Math.round((toU(top, "kg") + (big ? 5 : small ? 1 : 2.5)) * 2) / 2, "kg") : Math.round((top + (big ? 10 : small ? 2.5 : 5)) * 2) / 2;
-  if (hitAll) return { w: next, tgt, last, tip: `Hit ${t.hi}+ every set. Go up to ${fmtU(next, u)} ${ul}.` };
-  return { w: top, tgt, last, tip: atTop.some(s => +s.r < t.lo) ? `Stay at ${fmtU(top, u)} ${ul} and own the range.` : `Stay at ${fmtU(top, u)} ${ul}, one more rep per set.` };
+  if (hitAll) return { w: next, u, tgt, last, tip: `Hit ${t.hi}+ every set. Go up to ${fmtU(next, u)} ${ul}.` };
+  return { w: top, u, tgt, last, tip: atTop.some(s => +s.r < t.lo) ? `Stay at ${fmtU(top, u)} ${ul} and own the range.` : `Stay at ${fmtU(top, u)} ${ul}, one more rep per set.` };
 }
 const volume = (w, a) => { let v = 0, n = 0; for (const [, e] of exList(w)) for (const s of workSets(e, a)) { if (!EXM[e.id].cardio) v += (+s.w || 0) * (+s.r || 0); n++; } return { v, n }; };
 // Active time: wall time minus any paused stretches.
@@ -614,7 +618,7 @@ function vWorkout() {
   }
   h += `</section><button class="btn block" data-act="wo-add">${ic("plus")}Add an exercise</button>
   <div class="row" style="justify-content:center">${state.confirmDiscard ? `<span class="hint">Delete this workout and everything in it?</span><button class="btn small danger" data-act="discard-yes">${ic("trash")}Delete it</button><button class="btn small ghost" data-act="discard-no">Keep</button>` : `<button class="btn ghost small danger" data-act="discard">${ic("trash")}Discard workout</button>`}</div>
-  <div class="actionbar"><div class="wrap"><button class="btn primary" data-act="finish">${ic("flag")}Finish workout</button></div></div>`;
+  ${pd ? "" : `<div class="actionbar"><div class="wrap"><button class="btn primary" data-act="finish">${ic("flag")}Finish workout</button></div></div>`}`;
   return h;
 }
 // Sets with reps (or minutes) filled in but never checked off.
@@ -645,20 +649,20 @@ function padCtx(pd) {
   const t = target(ex, pd.a), c = { w, e, ex, st, t };
   if (pd.f === "r") { const u = unitOf(t); return { ...c, steps: PAD_STEPS[u], dec: u === "min" }; }
   if (ex.cardio) return { ...c, steps: PAD_STEPS.lvl, dec: true };
-  const u = wUnit(ex); return { ...c, u, steps: PAD_STEPS[u], dec: true };
+  const u = setU(ex, st); return { ...c, u, steps: PAD_STEPS[u], dec: true };
 }
 // What a set's weight or reps button shows; `pd` is the pad while it's typing into this one.
 function fldInner(ex, st, f, t, pd) {
   const sel = pd && pd.fresh ? ' class="sel"' : "";
   if (f === "r") { const v = pd ? pd.v : st.r == null ? "" : String(st.r); return `${v === "" ? `<b class="ph">${t.lo}–${t.hi}</b>` : `<b${sel}>${esc(v)}</b>`}<span>${unitOf(t)}</span>`; }
-  const u = wUnit(ex), v = pd ? pd.v : st.w == null || st.w === "" ? "" : ex.cardio ? fmtW(st.w) : fmtU(st.w, u), n = parseFloat(v);
-  // kg weights also show the pounds underneath.
-  const alt = !ex.cardio && u === "kg" && n > 0 ? `<i>${fmtW(r1(n * LB))} lb</i>` : "";
+  const u = setU(ex, st), v = pd ? pd.v : st.w == null || st.w === "" ? "" : ex.cardio ? fmtW(st.w) : fmtU(st.w, u), n = parseFloat(v);
+  // Both units: the one it's typed in, with the other underneath.
+  const alt = !ex.cardio && n > 0 ? `<i>${otherU(n, u)}</i>` : "";
   return `${v === "" ? `<b class="ph">${ex.cardio ? "–" : ex.bw ? "+0" : "0"}</b>` : `<b${sel}>${esc(v)}</b>`}<span>${ex.cardio ? "lvl" : (ex.bw ? "+" : "") + u}</span>${alt}`;
 }
 // The line beside the pad's label: the other unit, or the rep target.
 function padAlt(pd, c) {
-  const n = parseFloat(pd.v), other = u => n > 0 ? "= " + (u === "kg" ? fmtW(r1(n * LB)) + " lb" : fmtW(r1(n / LB)) + " kg") : "";
+  const n = parseFloat(pd.v), other = u => n > 0 ? "= " + otherU(n, u) : "";
   if (pd.kind === "bw") return other(pd.u);
   if (pd.f === "r") return `Target ${c.t.lo}–${c.t.hi}`;
   return c.ex.cardio ? "Optional" : other(c.u);
@@ -668,7 +672,7 @@ function padHtml(pd) {
   const c = padCtx(pd); if (!c) return "";
   const set = pd.kind === "set", wf = set && pd.f === "w";
   const label = !set ? "Body weight" : pd.f === "r" ? unitName(unitOf(c.t)) : c.ex.cardio ? "Level" : c.ex.bw ? "Added weight" : "Weight";
-  const units = !set || (wf && !c.ex.cardio) ? `<div class="seg" role="group" aria-label="Units">${["lb", "kg"].map(u => `<button data-act="pu" data-u="${u}" aria-pressed="${(set ? c.u : pd.u) === u}">${u}</button>`).join("")}</div>` : "";
+  const units = !set || (wf && !c.ex.cardio) ? `<div class="seg" role="group" aria-label="Type it in">${["lb", "kg"].map(u => `<button data-act="pu" data-u="${u}" aria-pressed="${(set ? c.u : pd.u) === u}">${u}</button>`).join("")}</div>` : "";
   const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "bs"].map((k, j) => `<button class="pk" data-act="pk" data-k="${k}" style="grid-area:${Math.floor(j / 3) + 1}/${j % 3 + 1}"${k === "." && !c.dec ? " disabled" : ""} aria-label="${k === "bs" ? "Delete" : k === "." ? "Decimal point" : k}">${k === "bs" ? ic("backspace") : k}</button>`).join("");
   const two = c.steps.length === 2;
   const steps = c.steps.map((s, j) => `<button class="pk st" data-act="ps" data-s="${s}" style="grid-area:${two ? `${j * 2 + 1}/4/span 2/5` : `${j + 1}/4`}" aria-label="${s > 0 ? "Plus" : "Minus"} ${fmtW(Math.abs(s))}">${s > 0 ? "+" : "−"}${fmtW(Math.abs(s))}</button>`).join("");
@@ -806,8 +810,9 @@ function vProgress() {
   const W = chartW();
   const series = ["a", "b"].map(a => { const pts = []; for (const w of sorted().slice().reverse()) { let best = 0, bs = null; for (const [, e] of exList(w)) if (e.id === ex.id) for (const s of workSets(e, a)) { const m = metric(ex, s); if (m > best) { best = m; bs = s; } } if (best) pts.push({ x: w.startedAt, y: best, s: bs }); } return { a, name: nameOf(a), color: `var(--${a})`, pts }; }).filter(s => s.pts.length);
   const usesReps = !ex.time && !ex.cardio && series.every(s => s.pts.every(p => !(+p.s.w)));
-  // Exercises shown in kg chart in kg too.
-  const u = wUnit(ex), kg = u === "kg" && !ex.time && !usesReps;
+  // Charts are in lb, or in kg when most of this exercise's sets were typed in kg.
+  let nKg = 0, nAll = 0; for (const w of sorted()) for (const [, e] of exList(w)) if (e.id === ex.id) for (const a of ["a", "b"]) for (const s of workSets(e, a)) { nAll++; if (setU(ex, s) === "kg") nKg++; }
+  const u = nKg * 2 > nAll ? "kg" : "lb", kg = u === "kg" && !ex.time && !usesReps;
   if (kg) series.forEach(s => s.pts.forEach(p => { p.y = p.y / LB; }));
   const label = ex.cardio ? "Longest session (minutes)" : ex.time ? "Longest hold (seconds)" : usesReps ? "Best reps in a set" : `Estimated 1-rep max (${u})`;
   let h = top + `<select class="select" id="progSel" aria-label="Exercise">${ids.map(id => `<option value="${id}"${id === ex.id ? " selected" : ""}>${esc(EXM[id].n)} (${counts[id]})</option>`).join("")}</select></section>`;
@@ -1342,7 +1347,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 const logOf = (w, k, a) => clone((w.ex[k].log && w.ex[k].log[a]) || []);
 const hasLogged = e => !!e && Object.values(e.log || {}).some(l => (l || []).some(s => s && s.d));
 const setLog = (w, k, a, arr, delay) => Store.patch(w.id, { ex: { [k]: { log: { [a]: arr } } } }, delay);
-function newEntry(exId, ath, o, woId) { const ex = EXM[exId], log = {}; for (const a of ath) { const s = suggest(a, ex, woId), t = target(ex, a); log[a] = Array.from({ length: t.sets }, () => ({ w: s.w, r: null, d: false })); } return { id: exId, o, log }; }
+function newEntry(exId, ath, o, woId) { const ex = EXM[exId], log = {}; for (const a of ath) { const s = suggest(a, ex, woId), t = target(ex, a); log[a] = Array.from({ length: t.sets }, () => { const st = { w: s.w, r: null, d: false }; if (s.w != null) putU(st, s.u); return st; }); } return { id: exId, o, log }; }
 function rebuildPlan() { const p = state.plan; p.items = buildPlan(p); lsSet("spotme.prefs." + p.cat, { opts: p.opts, eqs: p.eqs, n: p.n, athletes: p.athletes }); savePlan(); render(); }
 function startWorkout() {
   const p = state.plan; if (!p || !p.items.length || !p.athletes.length) return;
@@ -1362,7 +1367,7 @@ function startWorkout() {
 function doneSet(w, k, a, i) {
   const log = logOf(w, k, a), st = log[i]; if (!st) return;
   st.d = !st.d; if (st.d) st.t = Date.now(); else delete st.t;
-  if (st.d) { const ex = EXM[w.ex[k].id]; if (st.r == null) { const prev = log.slice(0, i).reverse().find(s => s.r != null); st.r = prev ? prev.r : target(ex, a).lo; } if (log[i + 1] && log[i + 1].w == null && st.w != null) log[i + 1].w = st.w; if (!st.wu && !ex.cardio) startRest(S().rest); try { navigator.vibrate && navigator.vibrate(30); } catch (e) {} }
+  if (st.d) { const ex = EXM[w.ex[k].id]; if (st.r == null) { const prev = log.slice(0, i).reverse().find(s => s.r != null); st.r = prev ? prev.r : target(ex, a).lo; } if (log[i + 1] && log[i + 1].w == null && st.w != null) { log[i + 1].w = st.w; putU(log[i + 1], st.u); } if (!st.wu && !ex.cardio) startRest(S().rest); try { navigator.vibrate && navigator.vibrate(30); } catch (e) {} }
   state.pad = null; setLog(w, k, a, log, 250); render();
 }
 
@@ -1371,7 +1376,7 @@ const blank = v => v == null || v === "";
 const near = (x, y) => blank(x) ? blank(y) : !blank(y) && Math.abs(+x - +y) < .01;
 function openPad(w, k, a, i, f) {
   const e = w.ex[k], ex = e && EXM[e.id], log = (e && e.log && e.log[a]) || [], st = log[i]; if (!ex || !st) return;
-  const v = f === "r" ? (st.r == null ? "" : String(st.r)) : blank(st.w) ? "" : ex.cardio ? String(+st.w) : fmtU(st.w, wUnit(ex));
+  const v = f === "r" ? (st.r == null ? "" : String(st.r)) : blank(st.w) ? "" : ex.cardio ? String(+st.w) : fmtU(st.w, setU(ex, st));
   // Later sets, not done yet, at this set's weight follow it as it changes.
   const casc = f === "w" ? log.map((s, j) => j > i && s && !s.d && near(s.w, st.w) ? j : -1).filter(j => j >= 0) : [];
   state.pad = { kind: "set", w: w.id, k, a, i, f, v, fresh: true, typed: false, casc };
@@ -1398,7 +1403,7 @@ function padApply() {
     const c = padCtx(pd); if (!c) return padClose();
     const log = logOf(c.w, pd.k, pd.a), n = pd.v === "" || pd.v === "." ? null : parseFloat(pd.v);
     if (pd.f === "r") log[pd.i].r = n;
-    else { const val = c.ex.cardio ? n : fromU(n, c.u); log[pd.i].w = val; for (const j of pd.casc) if (log[j] && !log[j].d) log[j].w = val; }
+    else { const val = c.ex.cardio ? n : fromU(n, c.u); log[pd.i].w = val; for (const j of pd.casc) if (log[j] && !log[j].d) { log[j].w = val; if (!c.ex.cardio) putU(log[j], c.u); } }
     setLog(c.w, pd.k, pd.a, log, 600);
   }
   padPaint();
@@ -1412,9 +1417,10 @@ function padPaint() {
 }
 function padNext() { const pd = state.pad, c = padCtx(pd); if (!c || pd.kind !== "set") return padClose(); state.pad = { ...pd, f: "r", v: c.st.r == null ? "" : String(c.st.r), fresh: true, typed: false, casc: [] }; render(); showPad(); }
 function padLog() { const pd = state.pad, c = padCtx(pd); if (!c || pd.kind !== "set" || c.st.d) return padClose(); doneSet(c.w, pd.k, pd.a, pd.i); }
-// lb/kg. A number you just typed keeps its digits (you typed what the machine or scale says);
-// anything filled in for you is the same weight shown in the other unit. Exercise units are
-// shared by both phones; body weight units are per person.
+// lb/kg picks the unit you type in; both are always shown. A number you just typed keeps its
+// digits (you typed what the machine or scale says); anything filled in for you is the same weight
+// in the other unit. The unit is saved on the set (and the sets following it); new sets start in lb.
+// Body weight units are per person.
 function padUnit(u) {
   const pd = state.pad, c = padCtx(pd); if (!c) return;
   if (pd.kind === "bw") {
@@ -1425,11 +1431,15 @@ function padUnit(u) {
     Store.saveSettings(s); return;
   }
   if (pd.f !== "w" || c.ex.cardio || c.u === u) return;
-  if (pd.typed) { const log = logOf(c.w, pd.k, pd.a); for (const j of [pd.i, ...pd.casc]) if (log[j] && !log[j].d && !blank(log[j].w)) log[j].w = fromU(toU(log[j].w, c.u), u); setLog(c.w, pd.k, pd.a, log, 250); }
-  else pd.v = blank(c.st.w) ? "" : fmtU(c.st.w, u);
-  pd.fresh = true;
-  const s = clone(S()); s.units = s.units || {}; if (u === "kg") s.units[c.ex.id] = "kg"; else delete s.units[c.ex.id];
-  Store.saveSettings(s);
+  const log = logOf(c.w, pd.k, pd.a);
+  for (const j of [pd.i, ...pd.casc]) {
+    const s = log[j]; if (!s || (j !== pd.i && s.d)) continue;
+    if (pd.typed && !blank(s.w)) s.w = fromU(toU(s.w, c.u), u);
+    putU(s, u);
+  }
+  setLog(c.w, pd.k, pd.a, log, 250);
+  if (!pd.typed) pd.v = blank(c.st.w) ? "" : fmtU(c.st.w, u);
+  pd.fresh = true; render(); showPad();
 }
 // Scroll so the set being typed and the whole pad sit above the bottom bars.
 function showPad() {
@@ -1524,7 +1534,7 @@ document.addEventListener("click", ev => {
     case "stats-tab": state.statsTab = b.dataset.t; lsSet("spotme.statsTab", state.statsTab); state.pad = null; render(); break;
     case "gym-eq": { const g = b.dataset.g, on = gymEqs(), s = clone(S()); s.gymEq = on.includes(g) ? on.filter(x => x !== g) : GEAR.map(x => x[0]).filter(x => x === g || on.includes(x)); if (!s.gymEq.length) { toast("Keep at least one kind of gear on."); break; } Store.saveSettings(s); break; }
     case "wu": { if (!w) break; const { k, a } = b.dataset, i = +b.dataset.i, log = logOf(w, k, a); log[i].wu = !log[i].wu; setLog(w, k, a, log); render(); break; }
-    case "add-set": { if (!w) break; const { k, a } = b.dataset, log = logOf(w, k, a), prev = log[log.length - 1]; log.push({ w: prev ? prev.w : suggest(a, EXM[w.ex[k].id], w.id).w, r: null, d: false }); setLog(w, k, a, log); render(); break; }
+    case "add-set": { if (!w) break; const { k, a } = b.dataset, log = logOf(w, k, a), prev = log[log.length - 1], from = prev || suggest(a, EXM[w.ex[k].id], w.id), st = { w: from.w, r: null, d: false }; if (from.w != null) putU(st, from.u); log.push(st); setLog(w, k, a, log); render(); break; }
     case "rm-set": { if (!w) break; const { k, a } = b.dataset, log = logOf(w, k, a); log.pop(); if (state.pad && state.pad.k === k) state.pad = null; setLog(w, k, a, log); render(); break; }
     case "plates": { if (!w) break; const { k, a } = b.dataset, log = (w.ex[k].log && w.ex[k].log[a]) || [], cur = log.find(s => !s.d) || log[log.length - 1]; platesSheet(cur && cur.w ? +cur.w : 0); break; }
     case "wo-add": if (!w) break; pickSheet("Add an exercise", null, id => { const o = Math.max(-1, ...Object.values(w.ex || {}).map(e => e.o || 0)) + 1, k = "e" + Date.now().toString(36); Store.patch(w.id, { ex: { [k]: newEntry(id, w.athletes, o, w.id) } }, 250); render(); setTimeout(() => { const el = document.getElementById("ex-" + k); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60); }, { cat: CAT_ORDER.includes(w.focus) ? w.focus : "", where: w.where }); break;
