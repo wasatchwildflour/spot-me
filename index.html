@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Spot Me</title>
-<meta name="description" content="Workout and food log for two: plans by muscle group, set tracking, expiring exercise badges, barcode food scanning.">
+<meta name="description" content="Workout and food log for two: plans by muscle group, set tracking, expiring exercise badges, barcode scanning and plate-photo calorie estimates.">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1a1d20" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -38,6 +38,8 @@
 </nav>
 
 <div id="sheet" class="sheet" hidden><div class="sheet-bg" data-act="close"></div><div class="sheet-panel" role="dialog" aria-modal="true"><div class="grab" aria-hidden="true"></div><div class="sheet-in" id="sheetIn"></div></div></div>
+<!-- Plate photos: outside the page, so a redraw while the camera is open can't drop the photo. -->
+<input type="file" id="platePhoto" accept="image/*" hidden>
 
 <script type="module" src="app.js"></script>
 </body>

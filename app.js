@@ -60,6 +60,8 @@ const IC = {
   scan:'<path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3M7 8v8M10.5 8v8M14 8v8M17 8v8"/>',
   camera:'<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   edit:'<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/>',
+  sparkle:'<path d="M11 3l1.6 5.4L18 10l-5.4 1.6L11 17l-1.6-5.4L4 10l5.4-1.6zM18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
+  key:'<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L20 3M15.5 7.5l3 3M18 5l2.5 2.5"/>',
 };
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${IC[n] || ""}</svg>`;
 const mi = n => `<svg class="mi" viewBox="0 0 24 24" aria-hidden="true">${IC[n] || ""}</svg>`;
@@ -67,7 +69,7 @@ const eqPill = eq => `<span class="pill">${mi(eq)}${EQ[eq]}</span>`;
 // Equipment and focus pills for an exercise; full-body days also name the muscle group.
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + `<span class="pill">${esc(CATS[ex.cat].opts[ex.opt])}</span>`;
 
-const APP_VERSION = 23; // keep in step with CACHE in sw.js
+const APP_VERSION = 24; // keep in step with CACHE in sw.js
 
 /* ================= Utils ================= */
 const $ = s => document.querySelector(s);
@@ -536,8 +538,9 @@ function vTrain() {
   else if (state.plan) h += `<div class="resume"><div><div class="eyebrow">Planned</div><h3>${esc(CATS[state.plan.cat].n)}</h3><div style="opacity:.75;font-size:.9rem">${state.plan.items.length} exercises ready</div></div><a class="btn block" href="#plan">${ic("list")}Open plan</a></div>`;
   const sug = suggestCat(a);
   const atHome = lsGet("spotme.where", "gym") === "home";
-  // Body weight lives on Stats; this button gets there with the keypad already open.
-  h += `<section>${pageTitle("train", "bolt", "Pick a workout", gearBtn())}<div class="train-bar"><button class="btn small" data-act="weigh">${ic("scale")}Body weight</button>${whereSeg()}</div>${atHome ? "" : gymGear()}<div class="cats">` + PLAN_ORDER.map(c => {
+  // Body weight lives on Stats; the scale icon gets there with the keypad already open.
+  const weighBtn = `<button class="icon-btn weigh-btn" data-act="weigh" aria-label="Log body weight" title="Log body weight">${ic("scale")}</button>`;
+  h += `<section>${pageTitle("train", "bolt", "Pick a workout", weighBtn + gearBtn())}<div class="train-bar">${whereSeg()}</div>${atHome ? "" : gymGear()}<div class="cats">` + PLAN_ORDER.map(c => {
     const cc = catCounts(a, c, atHome), tot = catEx(c).filter(e => !atHome || HOME.has(e.id)).length, last = catLast(a, c);
     const parts = []; if (cc.r) parts.push(`${cc.r} overdue`); if (cc.y) parts.push(`${cc.y} due`); if (cc.g) parts.push(`${cc.g} fresh`);
     return `<button class="cat${c === sug ? " next" : ""}" data-act="cat" data-c="${c}">${c === sug ? '<span class="flag">Up next</span>' : ""}<span class="ci">${catIcon(c, 44)}</span><span><b>${CATS[c].n}</b><div class="sub">${last ? "Last done " + agoText(last) : "Not done yet"} · ${tot} moves${parts.length ? "<br>" + parts.join(" · ") : ""}</div>
@@ -881,10 +884,11 @@ function vFood() {
   <div class="food-sum"><div class="food-big"><b class="num">${fmtN(tot.k)}</b><span>cal eaten</span></div>
   <div class="macros">${[["p", "Protein", 4], ["c", "Carbs", 4], ["f", "Fat", 9]].map(([k, n, m]) => `<div><b class="num">${fmtG(tot[k])} g</b><span>${n}</span>${kc ? `<span class="pct num">${Math.round(m * tot[k] / kc * 100)}% of cal</span>` : ""}</div>`).join("")}</div>
   <div class="burn">${mi("flame")}${burn.cal == null ? `<span>Log a body weight to see calories burned.</span><button class="btn small ghost" data-act="weigh" data-a="${a}">Log weight</button>` : burn.n ? `<span>Burned working out: <b class="num">${fmtN(burn.cal)} cal</b></span>` : `<span>No workout ${day === today ? "yet today" : "this day"}.</span>`}</div></div>
-  <div class="grid2"><button class="btn primary" data-act="food-scan">${ic("scan")}Scan</button><button class="btn" data-act="food-manual">${ic("plus")}Add by hand</button></div></section>`;
+  <div class="food-add">${aiKey() ? `<label class="btn primary block" for="platePhoto">${ic("camera")}Photo of your plate</label>` : `<button class="btn primary block" data-act="ai-setup">${ic("camera")}Photo of your plate</button>`}
+  <div class="grid2"><button class="btn" data-act="food-scan">${ic("scan")}Scan barcode</button><button class="btn" data-act="food-manual">${ic("plus")}Add by hand</button></div></div></section>`;
   h += `<section><div class="sec-h"><h2>${ic("list")}Log</h2>${list.length ? `<span class="hint num">${list.length} item${list.length === 1 ? "" : "s"}</span>` : ""}</div>`;
   if (loading) h += `<div class="notice">Loading…</div>`;
-  else if (!list.length) h += `<div class="empty"><b>Nothing logged ${day === today ? "yet" : "this day"}</b><span>Scan the barcode on a package, or add a food by hand.</span></div>`;
+  else if (!list.length) h += `<div class="empty"><b>Nothing logged ${day === today ? "yet" : "this day"}</b><span>Take a photo of your plate, scan a barcode, or add a food by hand.</span></div>`;
   else h += `<div class="food-list">${list.map(([id, e]) => `<button class="food-row" data-act="food-entry" data-id="${esc(id)}"><span class="fr-t"><span class="nm">${esc(e.n)}</span><span class="sub">${esc([e.b, servTxt(e)].filter(Boolean).join(" · "))}</span></span><span class="kc"><b class="num">${fmtN(e.k * e.q)}</b><span class="num">${macroTxt(e, e.q)}</span></span></button>`).join("")}</div>`;
   h += `</section>`;
   // Foods used before, newest first: + adds one serving, tapping the name picks the servings.
@@ -968,9 +972,10 @@ function refreshLib() { const inSheet = !$("#sheet").hidden && sheetCtx && sheet
 
 /* ================= Sheets ================= */
 let sheetCtx = null;
-// The camera only runs while the scan sheet is showing.
-function openSheet(html, ctx) { stopScan(); sheetCtx = ctx || null; $("#sheetIn").innerHTML = html; $("#sheet").hidden = false; document.body.style.overflow = "hidden"; $(".sheet-panel").scrollTop = 0; }
-function closeSheet(force) { if (sheetCtx && sheetCtx.locked && !force) return; stopScan(); if (sheetCtx && sheetCtx.prev) { state.libC = sheetCtx.prev.c; state.libQ = sheetCtx.prev.q; state.libE = sheetCtx.prev.e; } $("#sheet").hidden = true; document.body.style.overflow = ""; sheetCtx = null; }
+// The camera only runs while the scan sheet is showing. A sheet's onClose runs when it closes or
+// another sheet replaces it (the plate photo uses it to cancel Claude's answer).
+function openSheet(html, ctx) { if (sheetCtx && sheetCtx !== ctx && sheetCtx.onClose) sheetCtx.onClose(); stopScan(); sheetCtx = ctx || null; $("#sheetIn").innerHTML = html; $("#sheet").hidden = false; document.body.style.overflow = "hidden"; $(".sheet-panel").scrollTop = 0; }
+function closeSheet(force) { if (sheetCtx && sheetCtx.locked && !force) return; stopScan(); if (sheetCtx && sheetCtx.onClose) sheetCtx.onClose(); if (sheetCtx && sheetCtx.prev) { state.libC = sheetCtx.prev.c; state.libQ = sheetCtx.prev.q; state.libE = sheetCtx.prev.e; } $("#sheet").hidden = true; document.body.style.overflow = ""; sheetCtx = null; }
 const closeBtn = `<button class="icon-btn" data-act="close" aria-label="Close">${ic("x")}</button>`;
 function howTo(id) {
   const e = EXM[id]; if (!e) return;
@@ -1020,6 +1025,9 @@ function settingsSheet() {
   <div class="qr" id="qr"><span class="meta">Loading code…</span></div>
   <div class="code" id="inviteLink">${esc(inviteLink())}</div>
   <div class="grid2"><button class="btn" data-act="copy-invite">${ic("copy")}Copy link</button><button class="btn" data-act="join-other">${ic("link")}Join another</button></div>` : `<div class="notice">Cloud sync isn't set up in this copy of the app, so workouts are saved on this phone only.</div>`}
+  <h3>${ic("sparkle")}Photo estimates</h3>
+  <p class="meta" style="margin:0">${aiKey() ? `On for this phone. Plate photos go to Claude with this phone's Anthropic API key (${esc(keyHint(aiKey()))}).` : "Take a photo of your plate and Claude, Anthropic's AI, estimates the calories. It needs your own Anthropic API key, saved on each phone."}</p>
+  <button class="btn" data-act="ai-setup">${ic("key")}${aiKey() ? "Change or remove the key" : "Set up photo estimates"}</button>
   <h3>${ic("download")}Backup</h3>
   <div class="grid2"><button class="btn" data-act="export">${ic("download")}Export</button><label class="btn" for="importFile">${ic("upload")}Import</label></div><input type="file" id="importFile" accept="application/json,.json" hidden>
   <p class="meta" style="margin:0">Spot Me version ${APP_VERSION} · ${EX.length} exercises</p>`);
@@ -1236,15 +1244,189 @@ function manualSave() {
   }
   addEntry(fid, food, o.q || 1);
 }
+// A past day gets the same time of day, so things added in a row stay in order.
+const entryTime = (day, now) => day === dstr(now) ? now : new Date(day + "T" + new Date(now).toTimeString().slice(0, 8)).getTime();
 // Log servings of a food on the day being viewed, and remember the food for next time.
 function addEntry(fid, f, q) {
   const a = foodWho(), day = foodDay(), now = Date.now();
-  // A past day gets the same time of day, so things added in a row stay in order.
-  const e = { d: day, t: day === dstr(now) ? now : new Date(day + "T" + new Date(now).toTimeString().slice(0, 8)).getTime(), n: f.n, b: f.b || "", s: f.s || "", q, k: f.k, p: f.p, c: f.c, f: f.f, fid };
+  const e = { d: day, t: entryTime(day, now), n: f.n, b: f.b || "", s: f.s || "", q, k: f.k, p: f.p, c: f.c, f: f.f, fid };
   if (okCode(f.code)) e.code = f.code;
   Store.addFood(a, uid("f"), e);
   Store.saveFood(fid, { n: f.n, b: f.b || "", s: f.s || "", k: f.k, p: f.p, c: f.c, f: f.f, code: okCode(f.code) ? f.code : "", t: now, u: ((Store.foods[fid] || {}).u || 0) + 1 });
   toast(`Added ${f.n}: ${fmtN(f.k * q)} cal${a !== me() ? " for " + nameOf(a) : ""}`);
+}
+
+/* ================= Plate photos (Claude) =================
+   A photo of a plate goes to Claude, Anthropic's AI, with an API key pasted in once per phone (kept in
+   localStorage and sent only to Anthropic). Claude lists each food it sees with a portion, calories and
+   macros. You adjust or remove items, or tell Claude what it got wrong, then add them to the log as
+   separate entries marked "Photo estimate". They aren't saved to Your foods. */
+const AI_KEY = "spotme.aikey", AI_MODEL = "claude-opus-5-5";
+const SDK_URL = "https://fastly.jsdelivr.net/npm/@anthropic-ai/sdk@1.17.0/+esm";
+const aiKey = () => { const k = lsGet(AI_KEY, ""); return typeof k === "string" ? k : ""; };
+const keyHint = k => k.slice(0, 7) + "…" + k.slice(-4);
+let sdkP = null, Sdk = null;
+// The Anthropic SDK loads the first time it's needed; the service worker keeps a copy.
+function loadSdk() {
+  return sdkP || (sdkP = import(SDK_URL).then(m => { const A = m.default || m.Anthropic; if (typeof A !== "function") throw new Error("no SDK"); return Sdk = A; })
+    .catch(() => { sdkP = null; throw { plate: "sdk" }; }));
+}
+const aiClient = (A, key, timeout) => new A({ apiKey: key, dangerouslyAllowBrowser: true, timeout, maxRetries: 1 });
+// Shrink the photo to the most Claude reads (2576 px on the long side, about 3.7 megapixels), as JPEG.
+async function photoData(file) {
+  const src = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("decode")); i.src = src; });
+    const W = img.naturalWidth, H = img.naturalHeight; if (!W || !H) throw new Error("empty");
+    const k = Math.min(1, 2576 / Math.max(W, H), Math.sqrt(3.7e6 / (W * H))), cv = document.createElement("canvas");
+    cv.width = Math.max(1, Math.round(W * k)); cv.height = Math.max(1, Math.round(H * k));
+    const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0, cv.width, cv.height);
+    const blob = await new Promise((ok, no) => cv.toBlob(b => b ? ok(b) : no(new Error("encode")), "image/jpeg", .85));
+    const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+    return { data, url: URL.createObjectURL(blob), w: cv.width, h: cv.height };
+  } finally { URL.revokeObjectURL(src); }
+}
+const PLATE_SCHEMA = { type: "object", additionalProperties: false, required: ["items", "note"], properties: {
+  items: { type: "array", items: { type: "object", additionalProperties: false, required: ["name", "portion", "calories", "protein_g", "carbs_g", "fat_g"], properties: {
+    name: { type: "string" }, portion: { type: "string" }, calories: { type: "number" }, protein_g: { type: "number" }, carbs_g: { type: "number" }, fat_g: { type: "number" } } } },
+  note: { type: "string" } } };
+const PLATE_SYSTEM = `You estimate calories and macros from a photo of a meal, for a personal food log.
+
+List each distinct food or drink you can see as its own item. For each, give a short plain name (under 40 characters), the portion pictured in everyday units ("1 cup", "6 oz", "2 slices", "1 medium"), and the calories and grams of protein, carbs and fat for that whole portion. Give one best estimate for each number, not a range.
+
+Judge portion sizes from the plate, bowl, utensils, hands and packaging in the photo. Count cooking oil, butter, dressing and sauce that you can see or that the dish almost always has, inside the dish or as its own item. If a nutrition label is readable, use its numbers.
+
+In note, write one short sentence on what would change the estimate most, such as a hidden sauce, the bowl size, or whether a drink is diet. If the photo shows no food or drink, return no items and say so in note.
+
+If the person adds details or a correction, trust it over what you see.`;
+const plateLine = x => `${x.n} (${x.q === 1 ? x.s : fmtQ(x.q) + " × " + x.s}), ${fmtN(x.k * x.q)} cal`;
+async function plateEstimate(data, hint, prev, signal) {
+  const A = await loadSdk();
+  let text = "Estimate this meal.";
+  if (hint) text += (prev.length ? "\n\nYour earlier estimate: " + prev.map(plateLine).join("; ") + "." : "") + "\n\nThe person who ate it says: " + hint;
+  const msg = await aiClient(A, aiKey(), 90e3).beta.messages.create({
+    model: AI_MODEL, max_tokens: 16000,
+    // If Claude's safety check declines a photo, Anthropic retries it on the model it recommends.
+    betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+    output_config: { effort: "low", format: { type: "json_schema", schema: PLATE_SCHEMA } },
+    system: PLATE_SYSTEM,
+    messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data } }, { type: "text", text }] }]
+  }, { signal });
+  if (msg.stop_reason === "refusal") throw { plate: "refusal" };
+  if (msg.stop_reason === "max_tokens") throw { plate: "long" };
+  // The answer is the text after the last model switch, if there was one.
+  const c = msg.content || [], at = c.map(b => b.type).lastIndexOf("fallback");
+  let j; try { j = JSON.parse(c.slice(at + 1).filter(b => b.type === "text").map(b => b.text).join("")); } catch (e) { throw { plate: "parse" }; }
+  const items = (Array.isArray(j && j.items) ? j.items : []).map(x => isObj(x) ? { n: cleanStr(x.name, 80) || "Food", s: cleanStr(x.portion, 40) || "1 serving", k: clampN(x.calories, 0, 5000), p: r1(clampN(x.protein_g, 0, 500) || 0), c: r1(clampN(x.carbs_g, 0, 500) || 0), f: r1(clampN(x.fat_g, 0, 500) || 0), q: 1 } : null)
+    .filter(x => x && x.k != null).slice(0, 20).map(x => ({ ...x, k: Math.round(x.k) }));
+  return { items, note: cleanStr(j && j.note, 300) };
+}
+function plateErr(e) {
+  const s = e && e.status, body = e && isObj(e.error) && isObj(e.error.error) ? e.error.error : {}, msg = String(body.message || (e && e.message) || "");
+  if (e && e.plate === "refusal") return { text: "Claude couldn't estimate this photo. Try another photo, or add the food by hand." };
+  if (e && e.plate === "long") return { text: "Claude's answer got cut off. Try again." };
+  if (e && e.plate === "parse") return { text: "Claude's answer didn't come through right. Try again." };
+  if (e && e.plate === "sdk") return { text: "Couldn't load the photo estimator. Check your connection and try again." };
+  if (s === 401) return { key: true, text: "Anthropic didn't accept the API key saved on this phone." };
+  if (s === 403) return { key: true, text: "This API key isn't allowed to use Claude. Check it at platform.claude.com." };
+  if (s === 402 || body.type === "billing_error" || /credit balance/i.test(msg)) return { text: "Your Anthropic account is out of credit. Add some under Billing at platform.claude.com, then try again." };
+  if (s === 429) return { text: "Your Anthropic account hit its limit for now. Wait a minute and try again." };
+  if (s === 413) return { text: "That photo is too big to send. Try another one." };
+  if (s >= 500) return { text: "Claude is busy right now. Try again in a minute." };
+  if (s) return { text: "Claude couldn't take that photo: " + cleanStr(msg, 160) };
+  if (Sdk && Sdk.APIConnectionTimeoutError && e instanceof Sdk.APIConnectionTimeoutError) return { text: "Claude took too long to answer. Try again." };
+  return { text: navigator.onLine === false ? "You're offline. Connect to the internet and try again." : "Couldn't reach Claude. Check your connection and try again." };
+}
+let plate = null, plateTick = 0;
+const plateOpen = P => !!(P && plate === P && sheetCtx && sheetCtx.plate === P);
+const plateTot = list => list.reduce((s, x) => ({ k: s.k + Math.round(x.k * x.q), p: s.p + x.p * x.q, c: s.c + x.c * x.q, f: s.f + x.f * x.q }), { k: 0, p: 0, c: 0, f: 0 });
+function plateStart(file) {
+  if (!aiKey()) { aiKeySheet(); return; }
+  loadSdk().catch(() => {}); // loads while the photo is being shrunk
+  const P = plate = { busy: true, items: [], got: 0, note: "", err: "", hint: "", url: "", data: "" };
+  openSheet(plateHtml(P), { kind: "plate", plate: P, onClose: () => plateEnd(P) });
+  photoData(file).then(d => { if (plate !== P) { URL.revokeObjectURL(d.url); return; } Object.assign(P, d); plateRun(P); },
+    () => { if (plate !== P) return; P.busy = false; P.err = "Couldn't open that photo. Try taking it again."; plateDraw(P); });
+}
+// Closing the sheet (or opening another) cancels Claude's answer and lets the photo go.
+function plateEnd(P) { if (P.ctl) P.ctl.abort(); if (P.url) URL.revokeObjectURL(P.url); P.url = ""; if (plate === P) { plate = null; clearInterval(plateTick); } }
+async function plateRun(P) {
+  if (P.ctl) P.ctl.abort();
+  const ctl = P.ctl = new AbortController();
+  P.busy = true; P.err = ""; P.key = false; P.t0 = Date.now(); plateDraw(P);
+  clearInterval(plateTick); plateTick = setInterval(() => { if (!P.busy || plate !== P) { clearInterval(plateTick); return; } const el = $("#plateT"); if (el) el.textContent = Math.round((Date.now() - P.t0) / 1000) + "s"; }, 1000);
+  try { const r = await plateEstimate(P.data, P.hint, P.items, ctl.signal); if (ctl.signal.aborted) return; P.items = r.items; P.got = r.items.length; P.note = r.note; P.hint = ""; }
+  catch (e) { if (ctl.signal.aborted) return; const m = plateErr(e); P.err = m.text; P.key = !!m.key; }
+  P.busy = false; plateDraw(P);
+}
+// Redraw in place, keeping the scroll spot and anything typed in the "Something off?" box.
+function plateDraw(P) {
+  if (!plateOpen(P)) return;
+  const hi = $("#plateHint"); if (hi) P.hint = hi.value;
+  const pan = $(".sheet-panel"), st = pan.scrollTop; $("#sheetIn").innerHTML = plateHtml(P); pan.scrollTop = st;
+}
+function plateHtml(P) {
+  const list = P.items, n = list.length, t = plateTot(list);
+  let h = `<div class="sheet-top"><div><div class="eyebrow">${esc(foodFor())}</div><h2>${ic("sparkle")}Plate estimate</h2></div>${closeBtn}</div>`;
+  if (P.url) h += `<img class="plate-img${P.busy || P.err ? "" : " sm"}" src="${P.url}" alt="Your plate photo">`;
+  if (P.busy) return h + `<div class="plate-wait" role="status"><span class="spin" aria-hidden="true"></span><span>${P.url ? "Claude is looking at your plate…" : "Getting the photo ready…"}</span><span class="num" id="plateT"></span></div><button class="btn block" data-act="close">${ic("x")}Cancel</button>`;
+  if (P.err) return h + `<div class="notice plate-err" role="alert">${esc(P.err)}</div><div class="grid2">${P.key ? `<button class="btn" data-act="ai-setup">${ic("key")}Check the key</button>` : `<label class="btn" for="platePhoto">${ic("camera")}New photo</label>`}<button class="btn primary" data-act="plate-redo"${P.data ? "" : " disabled"}>${ic("repeat")}Try again</button></div>`;
+  if (n) h += `<div class="food-list">${list.map((x, i) => `<div class="plate-item"><div class="pi-top"><span class="fr-t"><span class="nm">${esc(x.n)}</span><span class="sub">${esc(x.q === 1 ? x.s : fmtQ(x.q) + " × " + x.s)}</span></span><span class="kc"><b class="num">${fmtN(x.k * x.q)}</b><span class="num">${macroTxt(x, x.q)}</span></span></div>
+    <div class="pi-ctl"><button class="icon-btn" data-act="pi-step" data-i="${i}" data-d="-0.25" aria-label="Less ${esc(x.n)}"${x.q <= .25 ? " disabled" : ""}>${ic("minus")}</button><b class="num">${fmtQ(x.q)}×</b><button class="icon-btn" data-act="pi-step" data-i="${i}" data-d="0.25" aria-label="More ${esc(x.n)}">${ic("plus")}</button><button class="btn small ghost danger rm" data-act="pi-rm" data-i="${i}" aria-label="Remove ${esc(x.n)}">${ic("trash")}Remove</button></div></div>`).join("")}</div>
+    <div class="food-tot"><b class="num">${fmtN(t.k)} cal</b><span class="meta num">Protein ${fmtG(t.p)} g · Carbs ${fmtG(t.c)} g · Fat ${fmtG(t.f)} g</span></div>
+    ${P.note ? `<p class="plate-note">${mi("sparkle")}<span>${esc(P.note)}</span></p>` : ""}
+    <button class="btn primary block" data-act="plate-add">${ic("plus")}Add ${n === 1 ? "it" : n + " items"} · ${fmtN(t.k)} cal</button>`;
+  else h += P.got ? `<div class="empty"><b>Nothing left to add</b><span>You removed every item. Estimate again, or close this.</span></div>`
+    : `<div class="empty"><b>No food found</b><span>${esc(P.note || "Claude didn't find any food in this photo.")}</span></div>`;
+  return h + `<div class="field"><label for="plateHint">Something off? Tell Claude</label><input id="plateHint" maxlength="300" autocomplete="off" placeholder="It's brown rice, about 2 cups" value="${esc(P.hint)}"></div>
+  <div class="grid2"><button class="btn" data-act="plate-redo">${ic("repeat")}Estimate again</button><label class="btn" for="platePhoto">${ic("camera")}New photo</label></div>
+  <p class="meta" style="margin:0">Photo estimates can be off, most of all for oil, sauce and portion size. Each one costs a few cents on your Anthropic account.</p>`;
+}
+function plateAdd() {
+  const P = plate; if (!plateOpen(P) || P.busy || !P.items.length) return;
+  const a = foodWho(), day = foodDay(), t = entryTime(day, Date.now()), list = P.items, k = plateTot(list).k;
+  list.forEach((x, i) => Store.addFood(a, uid("f"), { d: day, t: t + i, n: x.n, b: "Photo estimate", s: x.s, q: x.q, k: x.k, p: x.p, c: x.c, f: x.f, fid: "ai" }));
+  closeSheet(true);
+  toast(`Added ${list.length === 1 ? list[0].n : list.length + " items"}: ${fmtN(k)} cal${a !== me() ? " for " + nameOf(a) : ""}`);
+}
+// Setting up: the key is pasted in once per phone and checked with Anthropic (free) before it's saved.
+function aiKeySheet(ctx) {
+  ctx = ctx && ctx.kind === "aikey" ? ctx : { kind: "aikey" };
+  const k = aiKey();
+  openSheet(`<div class="sheet-top"><div><div class="eyebrow">Food · this phone</div><h2>${ic("sparkle")}Photo estimates</h2></div>${closeBtn}</div>
+  <p style="margin:0">Take a photo of your plate and Claude, Anthropic's AI, lists what's on it with calories, protein, carbs and fat. You check the portions, then add it to the log.</p>
+  ${k ? `<div class="notice ai-on">${ic("check")}<span>Ready on this phone (key ${esc(keyHint(k))}).</span></div><label class="btn primary block" for="platePhoto">${ic("camera")}Photo of your plate</label><h3>Change the key</h3>` : `<h3>Set it up</h3>`}
+  <ol class="ai-steps">
+    <li>Sign in at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>, Anthropic's site for developers. It's a separate account from Spot Me.</li>
+    <li>Add a little credit under Billing. Each photo costs about 3 to 5 cents, so $5 covers about 100 photos.</li>
+    <li>Create an API key and copy it. It starts with sk-ant-.</li>
+    <li>Paste it below. It's saved on this phone only, so do this once on each phone.</li>
+  </ol>
+  <div class="field"><label for="aiKeyIn">Anthropic API key</label><input id="aiKeyIn" class="key-in" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="sk-ant-…"></div>
+  <button class="btn ${k ? "" : "primary "}block" data-act="ai-save">${ic("check")}Save key</button>
+  ${!k ? "" : ctx.confirm ? `<div class="notice">Remove the key from this phone? Anthropic shows a key only once, so you'd create a new one to turn photo estimates back on.</div><div class="grid2"><button class="btn danger" data-act="ai-forget-yes">${ic("trash")}Remove</button><button class="btn" data-act="ai-forget-no">Keep it</button></div>`
+    : `<button class="btn small ghost danger" data-act="ai-forget">${ic("trash")}Remove the key from this phone</button>`}
+  <p class="meta" style="margin:0">Photos go to Anthropic to be read and aren't kept in Spot Me. Leave auto-reload off in your Anthropic billing, so spending can't go past the credit you add.</p>`, ctx);
+}
+async function aiSave() {
+  const ctx = sheetCtx; if (!ctx || ctx.kind !== "aikey" || ctx.busy) return;
+  const i = $("#aiKeyIn"), k = (i ? i.value : "").replace(/\s+/g, "");
+  if (!/^sk-ant-[\w-]{20,}$/.test(k)) { toast(k ? "That doesn't look like an Anthropic API key. It starts with sk-ant-." : "Paste your API key first."); return; }
+  const btn = $('[data-act="ai-save"]'); ctx.busy = true;
+  if (btn) { btn.disabled = true; btn.innerHTML = `<span class="spin" aria-hidden="true"></span>Checking the key…`; }
+  let unchecked = false;
+  try { const A = await loadSdk(); await aiClient(A, k, 15e3).models.retrieve(AI_MODEL); }
+  catch (e) {
+    if (e && (e.status === 401 || e.status === 403)) {
+      ctx.busy = false; if (btn) { btn.disabled = false; btn.innerHTML = ic("check") + "Save key"; }
+      toast(e.status === 401 ? "Anthropic didn't accept that key. Copy it again from platform.claude.com." : "That key isn't allowed to use Claude. Check it at platform.claude.com.");
+      return;
+    }
+    unchecked = true; // offline or Anthropic unreachable: save it, and the first photo checks it
+  }
+  ctx.busy = false; ctx.confirm = false; lsSet(AI_KEY, k); render();
+  if (sheetCtx === ctx) aiKeySheet(ctx);
+  toast(unchecked ? "Key saved. It couldn't be checked just now; your first photo will." : "Key saved on this phone");
 }
 
 /* ================= Playlist ideas ================= */
@@ -1528,6 +1710,14 @@ document.addEventListener("click", ev => {
     case "food-fix": { const c = sheetCtx; if (!c || c.kind !== "food") break; manualSheet({ food: c.food, fid: c.fid, code: c.food.code, entry: c.entry, q: c.q }); break; }
     case "food-forget": { const c = sheetCtx; if (!c || c.kind !== "food") break; closeSheet(true); Store.forgetFood(c.fid); toast("Removed from your foods"); break; }
     case "mf-save": manualSave(); break;
+    case "ai-setup": aiKeySheet(); break;
+    case "ai-save": aiSave(); break;
+    case "ai-forget": case "ai-forget-no": if (sheetCtx && sheetCtx.kind === "aikey") { sheetCtx.confirm = act === "ai-forget"; aiKeySheet(sheetCtx); } break;
+    case "ai-forget-yes": try { localStorage.removeItem(AI_KEY); } catch (e) {} aiKeySheet(); render(); toast("Key removed from this phone"); break;
+    case "plate-redo": { const P = plate; if (!plateOpen(P) || P.busy || !P.data) break; const hi = $("#plateHint"); P.hint = cleanStr(hi ? hi.value : P.hint, 300); plateRun(P); break; }
+    case "plate-add": plateAdd(); break;
+    case "pi-step": { const P = plate, x = plateOpen(P) && !P.busy && P.items[+b.dataset.i]; if (!x) break; x.q = Math.max(.25, Math.min(20, r2(x.q + +b.dataset.d))); plateDraw(P); break; }
+    case "pi-rm": { const P = plate; if (!plateOpen(P) || P.busy) break; P.items.splice(+b.dataset.i, 1); plateDraw(P); break; }
     case "scan-photo": stopScan(); scanMsg("Take a photo of the barcode"); break;
     case "scan-type": { stopScan(); scanMsg("Camera off. Type the number below."); const r = $("#codeRow"); if (r) { r.hidden = false; const i = $("#codeIn"); if (i) i.focus(); } break; }
     case "scan-lookup": { const i = $("#codeIn"); foodLookup(i ? i.value : ""); break; }
@@ -1605,6 +1795,7 @@ document.addEventListener("input", ev => {
 document.addEventListener("change", async ev => {
   if (ev.target.id === "progSel") { state.progEx = ev.target.value; render(); }
   if (ev.target.id === "scanPhoto") { const f = ev.target.files[0]; ev.target.value = ""; if (f) scanPhoto(f); else if (scanOpen()) startScan(); return; }
+  if (ev.target.id === "platePhoto") { const f = ev.target.files[0]; ev.target.value = ""; if (f) plateStart(f); return; }
   if (ev.target.id === "importFile" && ev.target.files[0]) {
     try { const data = JSON.parse(await ev.target.files[0].text()); if (data.app !== "spot-me") throw new Error("not a backup");
       // Only well-formed workouts with plain ids get in; anything else in the file is skipped.

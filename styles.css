@@ -307,9 +307,9 @@ main.resting .actionbar{bottom:calc(var(--tabs) + var(--sab) + 64px + var(--vvga
 .fr-t{flex:1;min-width:0;display:flex;flex-direction:column}
 .fr-t .nm{font-weight:600;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .fr-t .sub{font-size:.8rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.food-row .kc{flex:none;display:flex;flex-direction:column;align-items:flex-end;text-align:right}
-.food-row .kc b{font-family:var(--display);font-size:1.25rem;line-height:1.1}
-.food-row .kc span{font-size:.72rem;color:var(--muted);white-space:nowrap}
+.food-row .kc,.pi-top .kc{flex:none;display:flex;flex-direction:column;align-items:flex-end;text-align:right}
+.food-row .kc b,.pi-top .kc b{font-family:var(--display);font-size:1.25rem;line-height:1.1}
+.food-row .kc span,.pi-top .kc span{font-size:.72rem;color:var(--muted);white-space:nowrap}
 .my-food{display:flex;align-items:center;border-bottom:1px solid var(--line)}
 .my-food .food-row{border-bottom:0;flex:1;min-width:0}
 .my-food .add{flex:none;margin-right:6px;color:var(--ink);background:var(--sunk)}
@@ -326,6 +326,29 @@ main.resting .actionbar{bottom:calc(var(--tabs) + var(--sab) + 64px + var(--vvga
 .qchips .chip{min-width:52px;justify-content:center}
 .food-tot{display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center}
 .food-tot b{font-family:var(--display);font-size:1.6rem}
+/* Plate photo estimates */
+.food-add{display:flex;flex-direction:column;gap:10px}
+.plate-img{display:block;width:100%;max-height:32dvh;object-fit:cover;border-radius:12px;background:var(--sunk)}
+.plate-img.sm{max-height:120px}
+.plate-wait{display:flex;align-items:center;gap:12px;padding:14px;border-radius:var(--r10);background:var(--sunk);font-weight:600}
+.plate-wait .num{margin-left:auto;color:var(--muted);font-weight:500}
+.spin{width:20px;height:20px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--ink);animation:spin .8s linear infinite;flex:none}
+.btn .spin{width:16px;height:16px;border-width:2px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.plate-err{color:var(--ink)}
+.plate-item{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.pi-top{display:flex;align-items:flex-start;gap:10px}
+.pi-ctl{display:flex;align-items:center;gap:4px}
+.pi-ctl .icon-btn{width:38px;height:38px;background:var(--sunk);color:var(--ink)}
+.pi-ctl .icon-btn:disabled{opacity:.35}
+.pi-ctl b{min-width:3.4em;text-align:center;font-family:var(--display);font-size:1.15rem}
+.pi-ctl .rm{margin-left:auto}
+.plate-note{margin:0;display:flex;gap:8px;font-size:.9rem;color:var(--muted)}
+.plate-note svg{margin-top:3px}
+.ai-steps{margin:0;padding-left:1.3em;display:flex;flex-direction:column;gap:6px}
+.ai-on{display:flex;align-items:center;gap:8px;color:var(--ink)}
+.ai-on svg{color:var(--g)}
+.key-in{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 
 /* progress */
 .select{height:48px;border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:0 12px;font-size:16px;width:100%}
@@ -471,7 +494,14 @@ h2 .cat-ic{flex:none}
 .pt-ic.train{background:var(--pc-train);color:#15181b} .pt-ic.food{background:var(--pc-food)} .pt-ic.badges{background:var(--pc-badges)} .pt-ic.history{background:var(--pc-history)} .pt-ic.stats{background:var(--pc-stats)} .pt-ic.moves{background:var(--pc-moves)}
 .page-h .hint{white-space:nowrap}
 .gear{position:relative;flex:none}
-.gear svg.i{width:24px;height:24px}
+.gear svg.i,.weigh-btn svg.i{width:24px;height:24px}
+/* Train header: body weight + settings icons side by side; the title shrinks on narrow phones
+   instead of wrapping ("Pick a workout" is about 6.2 × the font size wide). */
+.weigh-btn{flex:none}
+.page-h:has(.weigh-btn){gap:6px}
+.page-h .weigh-btn,.page-h .weigh-btn+.gear{width:40px}
+.page-h .weigh-btn+.gear{margin-left:-6px}
+.page-h:has(.weigh-btn) .pt{font-size:min(2rem,calc((100vw - 172px) / 6.2))}
 .gear .sync{position:absolute;top:7px;right:7px;border:2px solid var(--bg)}
 .tabs a[aria-current="page"][data-tab="train"] svg.i{color:#d9a400} .tabs a[aria-current="page"][data-tab="food"] svg.i{color:var(--pc-food)} .tabs a[aria-current="page"][data-tab="badges"] svg.i{color:var(--pc-badges)} .tabs a[aria-current="page"][data-tab="history"] svg.i{color:var(--pc-history)} .tabs a[aria-current="page"][data-tab="progress"] svg.i{color:var(--pc-stats)} .tabs a[aria-current="page"][data-tab="library"] svg.i{color:var(--pc-moves)}
 @media (prefers-color-scheme:dark){.tabs a[aria-current="page"][data-tab="train"] svg.i{color:var(--pc-train)}}
