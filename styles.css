@@ -369,7 +369,7 @@ th{font-size:.7rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mut
 
 /* tabs */
 .tabs{position:fixed;left:0;right:0;bottom:var(--vvgap,0px);z-index:20;background:var(--surface);border-top:1px solid var(--line);padding-bottom:var(--sab)}
-.tabs .wrap{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));height:var(--tabs);padding-left:max(4px,env(safe-area-inset-left,0px));padding-right:max(4px,env(safe-area-inset-right,0px))}
+.tabs .wrap{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);height:var(--tabs);padding-left:max(4px,env(safe-area-inset-left,0px));padding-right:max(4px,env(safe-area-inset-right,0px))}
 .tabs a{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--muted);text-decoration:none;font-size:.68rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
 .tabs a svg.i{width:22px;height:22px}
 .tabs a[aria-current="page"]{color:var(--ink)}

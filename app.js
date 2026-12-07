@@ -69,7 +69,10 @@ const eqPill = eq => `<span class="pill">${mi(eq)}${EQ[eq]}</span>`;
 // Equipment and focus pills for an exercise; full-body days also name the muscle group.
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + `<span class="pill">${esc(CATS[ex.cat].opts[ex.opt])}</span>`;
 
-const APP_VERSION = 24; // keep in step with CACHE in sw.js
+const APP_VERSION = 25; // keep in step with CACHE in sw.js
+// The Food tab (food log, barcode scanning, plate photos) is switched off for now; the user asked on
+// 2026-12-07. Set this to true to bring it back. Food already logged stays in Firestore and in backups.
+const FOOD_ON = false;
 
 /* ================= Utils ================= */
 const $ = s => document.querySelector(s);
@@ -457,7 +460,7 @@ const state = { view: lsGet("spotme.me", "a"), plan: lsGet("spotme.plan", null),
   pad: null, statsTab: lsGet("spotme.statsTab", "lifts"), bwOpen: {}, bwDel: null, foodWho: null, foodDay: null, foodAll: false };
 if (state.plan && (!state.plan.cat || !CATS[state.plan.cat])) state.plan = null;
 const savePlan = () => lsSet("spotme.plan", state.plan);
-const ROUTES = ["train", "plan", "workout", "food", "badges", "history", "progress", "library"];
+const ROUTES = ["train", "plan", "workout", ...(FOOD_ON ? ["food"] : []), "badges", "history", "progress", "library"];
 const route = () => { const h = (location.hash || "").slice(1); return ROUTES.includes(h) ? h : "train"; };
 if (state.plan && route() !== "plan") { state.plan = null; savePlan(); }
 function go(r) { if (location.hash !== "#" + r) location.hash = r; else render(); window.scrollTo(0, 0); }
@@ -485,6 +488,7 @@ function renderChrome() {
   const red = EX.filter(e => badge(me(), e.id).s === "r").length;
   document.querySelectorAll("#tabs a").forEach(a => {
     const t = a.dataset.tab; const on = t === r || (t === "train" && (r === "plan" || r === "workout"));
+    if (t === "food") a.hidden = !FOOD_ON; // starts hidden in index.html, so it doesn't flash while off
     a.setAttribute("aria-current", on ? "page" : "false");
     a.querySelectorAll(".live,.cnt").forEach(x => x.remove());
     if (t === "train") { a.href = act ? "#workout" : "#train"; if (act) a.insertAdjacentHTML("beforeend", '<span class="live" aria-label="Workout in progress"></span>'); }
@@ -1025,9 +1029,9 @@ function settingsSheet() {
   <div class="qr" id="qr"><span class="meta">Loading code…</span></div>
   <div class="code" id="inviteLink">${esc(inviteLink())}</div>
   <div class="grid2"><button class="btn" data-act="copy-invite">${ic("copy")}Copy link</button><button class="btn" data-act="join-other">${ic("link")}Join another</button></div>` : `<div class="notice">Cloud sync isn't set up in this copy of the app, so workouts are saved on this phone only.</div>`}
-  <h3>${ic("sparkle")}Photo estimates</h3>
+  ${FOOD_ON ? `<h3>${ic("sparkle")}Photo estimates</h3>
   <p class="meta" style="margin:0">${aiKey() ? `On for this phone. Plate photos go to Claude with this phone's Anthropic API key (${esc(keyHint(aiKey()))}).` : "Take a photo of your plate and Claude, Anthropic's AI, estimates the calories. It needs your own Anthropic API key, saved on each phone."}</p>
-  <button class="btn" data-act="ai-setup">${ic("key")}${aiKey() ? "Change or remove the key" : "Set up photo estimates"}</button>
+  <button class="btn" data-act="ai-setup">${ic("key")}${aiKey() ? "Change or remove the key" : "Set up photo estimates"}</button>` : ""}
   <h3>${ic("download")}Backup</h3>
   <div class="grid2"><button class="btn" data-act="export">${ic("download")}Export</button><label class="btn" for="importFile">${ic("upload")}Import</label></div><input type="file" id="importFile" accept="application/json,.json" hidden>
   <p class="meta" style="margin:0">Spot Me version ${APP_VERSION} · ${EX.length} exercises</p>`);
