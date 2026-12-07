@@ -56,6 +56,10 @@ const IC = {
   scale:'<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7.5 10.5a6.4 6.4 0 0 1 9 0M12 13l1.6-3.4"/>',
   backspace:'<path d="M21 5H9l-6 7 6 7h12z"/><path d="M12 9l6 6M18 9l-6 6"/>',
   next:'<path d="M5 12h14M13 6l6 6-6 6"/>',
+  food:'<path d="M6 3v6a2 2 0 0 0 4 0V3M8 3v18M18 21V3c-2.4 1.4-3.8 4.2-3.8 7.8 0 1.5 1 2.7 2.5 2.7H18"/>',
+  scan:'<path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3M7 8v8M10.5 8v8M14 8v8M17 8v8"/>',
+  camera:'<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  edit:'<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/>',
 };
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${IC[n] || ""}</svg>`;
 const mi = n => `<svg class="mi" viewBox="0 0 24 24" aria-hidden="true">${IC[n] || ""}</svg>`;
@@ -63,7 +67,7 @@ const eqPill = eq => `<span class="pill">${mi(eq)}${EQ[eq]}</span>`;
 // Equipment and focus pills for an exercise; full-body days also name the muscle group.
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + `<span class="pill">${esc(CATS[ex.cat].opts[ex.opt])}</span>`;
 
-const APP_VERSION = 21; // keep in step with CACHE in sw.js
+const APP_VERSION = 22; // keep in step with CACHE in sw.js
 
 /* ================= Utils ================= */
 const $ = s => document.querySelector(s);
@@ -111,10 +115,34 @@ function normBody(d) {
   for (const a of ["a", "b"]) { const m = d && isObj(d[a]) ? d[a] : {}; for (const day in m) { const e = m[day]; if (/^\d{4}-\d\d-\d\d$/.test(day) && isObj(e) && +e.w > 0) out[a][day] = { t: +e.t || new Date(day + "T12:00").getTime(), w: +e.w }; } }
   return out;
 }
+/* Food: each person's log, one doc per month (meta/food-2026-12):
+   { a: { <entry id>: { d: "2026-12-06", t, n, b, s, q, k, p, c, f, fid, code } }, b: {...} }.
+   k, p, c, f are calories and grams of protein, carbs and fat in ONE serving (s, like
+   "2 tbsp (32 g)"); q is how many servings. meta/foods keeps every food used before, keyed by
+   fid ("bc" + barcode, or "m…" for foods typed in), for quick re-adding, and so a barcode
+   scanned once is found again without the internet. */
+const FOOD_START = "2026-12";
+const clampN = (v, lo, hi) => { if (v == null || v === "") return null; const n = +v; return isFinite(n) ? Math.min(hi, Math.max(lo, n)) : null; };
+const cleanStr = (v, n) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, n);
+const okCode = v => /^\d{6,14}$/.test(String(v || ""));
+function normEntry(e) {
+  if (!isObj(e) || !/^\d{4}-\d\d-\d\d$/.test(e.d)) return null;
+  const q = clampN(e.q, .05, 50), k = clampN(e.k, 0, 5000); if (!q || k == null) return null;
+  const o = { d: e.d, t: +e.t || new Date(e.d + "T12:00").getTime(), n: cleanStr(e.n, 80) || "Food", b: cleanStr(e.b, 60), s: cleanStr(e.s, 40), q, k, p: clampN(e.p, 0, 500) || 0, c: clampN(e.c, 0, 500) || 0, f: clampN(e.f, 0, 500) || 0, fid: cleanStr(e.fid, 40) };
+  if (okCode(e.code)) o.code = String(e.code); return o;
+}
+function normFood(d) { const out = { a: {}, b: {} }; for (const a of ["a", "b"]) { const m = d && isObj(d[a]) ? d[a] : {}; for (const id in m) { const e = normEntry(m[id]); if (e) out[a][id] = e; } } return out; }
+function normFoods(d) {
+  const out = {}; if (!isObj(d)) return out;
+  for (const id in d) { const x = d[id], k = isObj(x) ? clampN(x.k, 0, 5000) : null; if (k == null) continue;
+    out[id] = { n: cleanStr(x.n, 80) || "Food", b: cleanStr(x.b, 60), s: cleanStr(x.s, 40), k, p: clampN(x.p, 0, 500) || 0, c: clampN(x.c, 0, 500) || 0, f: clampN(x.f, 0, 500) || 0, code: okCode(x.code) ? String(x.code) : "", t: +x.t || 0, u: +x.u || 0 }; }
+  return out;
+}
 const FB = "https://www.gstatic.com/firebasejs/10.12.2/";
 
 const Store = {
   mode: "connecting", workouts: {}, settings: defaultSettings(), body: { a: {}, b: {} }, ver: 0, hid: lsGet("spotme.hid", null),
+  food: {}, foods: {}, foodWant: new Set(), foodOn: new Set(), foodLoaded: {},
   pending: {}, timers: {}, unsubs: [], F: null, db: null, authed: false, pendingWrites: false, offline: false, err: null, loaded: false,
   bump() { this.ver++; scheduleRender(); },
   async init() {
@@ -136,13 +164,13 @@ const Store = {
   useLocal(failed) {
     this.mode = "local"; this.failed = !!failed;
     const saved = lsGet("spotme.local", null);
-    if (saved) { this.workouts = saved.workouts || {}; this.settings = normSettings(saved.settings); this.body = normBody(saved.body); }
+    if (saved) { this.workouts = saved.workouts || {}; this.settings = normSettings(saved.settings); this.body = normBody(saved.body); this.foods = normFoods(saved.foods); for (const m in (isObj(saved.food) ? saved.food : {})) this.food[m] = normFood(saved.food[m]); }
     this.loaded = true; this.bump(); renderSync();
   },
   setHousehold(hid) {
     this.flushAll(); // unsaved edits belong to the old log, so send them before switching
     this.hid = hid; lsSet("spotme.hid", hid);
-    this.unsubs.forEach(u => u()); this.unsubs = []; this.workouts = {}; this.body = normBody(); this.loaded = false; this.bump();
+    this.unsubs.forEach(u => u()); this.unsubs = []; this.workouts = {}; this.body = normBody(); this.food = {}; this.foods = {}; this.foodOn = new Set(); this.foodLoaded = {}; this.loaded = false; this.bump();
     if (this.mode === "cloud" && this.authed) this.subscribe();
   },
   ref(...p) { return this.F.doc(this.db, "households", this.hid, ...p); },
@@ -162,8 +190,32 @@ const Store = {
     // Body weights: one doc, { a: { "2026-12-06": { t, w } }, b: {...} }, w in lb. Entries are
     // merged in one at a time, so both phones can weigh in without overwriting each other.
     this.unsubs.push(F.onSnapshot(this.ref("meta", "body"), snap => { this.body = normBody(snap.exists() ? snap.data() : null); this.bump(); }, () => {}));
+    this.unsubs.push(F.onSnapshot(this.ref("meta", "foods"), snap => { this.foods = normFoods(snap.exists() ? snap.data() : null); this.bump(); }, () => {}));
+    this.foodOn = new Set(); this.foodWant.forEach(m => this.subFood(m));
   },
-  saveLocal() { lsSet("spotme.local", { workouts: this.workouts, settings: this.settings, body: this.body }); },
+  saveLocal() { lsSet("spotme.local", { workouts: this.workouts, settings: this.settings, body: this.body, food: this.food, foods: this.foods }); },
+  // Food months load as they're looked at (meta/food-YYYY-MM), one listener each.
+  watchFood(m) { this.foodWant.add(m); if (this.mode === "cloud" && this.hid && this.unsubs.length && !this.foodOn.has(m)) this.subFood(m); },
+  subFood(m) {
+    this.foodOn.add(m);
+    this.unsubs.push(this.F.onSnapshot(this.ref("meta", "food-" + m), snap => { this.food[m] = normFood(snap.exists() ? snap.data() : null); this.foodLoaded[m] = true; this.bump(); }, () => { this.foodLoaded[m] = true; this.bump(); }));
+  },
+  foodDoc(m) { return this.food[m] || (this.food[m] = { a: {}, b: {} }); },
+  // Entries merge in one at a time, so both phones can log food without overwriting each other.
+  foodWrite(m, data) { if (this.mode !== "cloud") return this.saveLocal(); if (!this.hid) return; this.F.setDoc(this.ref("meta", "food-" + m), data, { merge: true }).catch(err => this.fail(err)); },
+  addFood(a, id, e) { const m = e.d.slice(0, 7); this.foodDoc(m)[a][id] = e; this.bump(); this.foodWrite(m, { [a]: { [id]: e } }); },
+  updFood(a, m, id, p) { const e = this.foodDoc(m)[a][id]; if (!e) return; Object.assign(e, p); this.bump(); this.foodWrite(m, { [a]: { [id]: p } }); },
+  delFood(a, m, id) {
+    delete this.foodDoc(m)[a][id]; this.bump();
+    if (this.mode !== "cloud") return this.saveLocal(); if (!this.hid) return;
+    this.F.updateDoc(this.ref("meta", "food-" + m), new this.F.FieldPath(a, id), this.F.deleteField()).catch(err => this.fail(err));
+  },
+  saveFood(fid, f) { this.foods[fid] = f; this.bump(); if (this.mode !== "cloud") return this.saveLocal(); if (!this.hid) return; this.F.setDoc(this.ref("meta", "foods"), { [fid]: f }, { merge: true }).catch(err => this.fail(err)); },
+  forgetFood(fid) {
+    delete this.foods[fid]; this.bump();
+    if (this.mode !== "cloud") return this.saveLocal(); if (!this.hid) return;
+    this.F.updateDoc(this.ref("meta", "foods"), new this.F.FieldPath(fid), this.F.deleteField()).catch(err => this.fail(err));
+  },
   setBody(a, day, e) {
     (this.body[a] = this.body[a] || {})[day] = e; this.bump();
     if (this.mode !== "cloud") return this.saveLocal();
@@ -309,6 +361,36 @@ const volume = (w, a) => { let v = 0, n = 0; for (const [, e] of exList(w)) for 
 const durOf = w => { const end = w.finishedAt || Date.now(); return end - w.startedAt - (w.pausedMs || 0) - (w.pausedAt ? end - w.pausedAt : 0); };
 const elapsedAttrs = w => `data-elapsed="${w.startedAt + (w.pausedMs || 0)}"${w.pausedAt ? ` data-paused="${w.pausedAt}"` : ""}`;
 const cardioMins = (w, a) => exList(w).reduce((n, [, e]) => n + (EXM[e.id].cardio ? workSets(e, a).reduce((x, s) => x + (+s.r || 0), 0) : 0), 0);
+/* --- Calories burned ---
+   MET × body weight in kg × hours, the method of the Compendium of Physical Activities. Lifting
+   is 3.5 METs (resistance training, several exercises, 8–15 reps, rests included); cardio uses a
+   moderate-effort value per machine. Paused time doesn't count. No body weight, no estimate. */
+const LIFT_MET = 3.5;
+const CARDIO_MET = { "tm-incline": 7, stairmaster: 9, "tm-run": 8, bike: 6.8, elliptical: 5, rower: 7, "outdoor-run": 6, "tm-sprints": 8, "bike-sprints": 8, "row-intervals": 8, "jump-rope": 8, burpees: 8, "mtn-climbers": 8, "step-climb": 6 };
+// Body weight (lb) nearest a date: the last weigh-in on or before it, else the first one after.
+function bwAt(a, ms) {
+  const day = dstr(ms), m = Store.body[a] || {}; let before = null, after = null;
+  for (const d in m) { if (d <= day) { if (!before || d > before) before = d; } else if (!after || d < after) after = d; }
+  const k = before || after; return k ? m[k].w : null;
+}
+function calOf(w, a) {
+  const lb = bwAt(a, w.startedAt); if (!lb) return null;
+  const kg = lb / LB; let cMin = 0, cCal = 0, lifted = false;
+  for (const [, e] of exList(w)) {
+    const ex = EXM[e.id];
+    if (ex.cardio) { const m = workSets(e, a).reduce((x, s) => x + (+s.r || 0), 0); cMin += m; cCal += (CARDIO_MET[ex.id] || 7) * kg * m / 60; }
+    else if (((e.log && e.log[a]) || []).some(s => s && s.d)) lifted = true;
+  }
+  // Workout time not spent on logged cardio counts as lifting (rests and the warm-up walk too), up to 4 hours.
+  const liftMin = lifted ? Math.min(240, Math.max(0, durOf(w) / 60000 - cMin)) : 0;
+  return Math.round(cCal + LIFT_MET * kg * liftMin / 60);
+}
+// A person's workouts on one day: { cal, n }; cal is null when there's no body weight to go on.
+function dayCal(a, day) {
+  let cal = 0, n = 0;
+  for (const w of sorted()) if (dstr(w.startedAt) === day && (w.athletes || []).includes(a)) { const c = calOf(w, a); if (c == null) return { cal: null, n: 1 }; if (c > 0) { cal += c; n++; } }
+  return { cal, n };
+}
 const catTitle = w => (CATS[w.focus] && CATS[w.focus].n) || w.title || "Workout";
 // The exercises a workout card covers: full body draws on all five lifting groups.
 const catEx = cat => cat === "full" ? EX.filter(e => LIFT_CATS.includes(e.cat)) : EX.filter(e => e.cat === cat);
@@ -366,10 +448,10 @@ const alternatives = (id, exclude, where) => { const ex = EXM[id], gym = where !
 /* ================= App state & routing ================= */
 const savedRest = lsGet("spotme.rest", null);
 const state = { view: lsGet("spotme.me", "a"), plan: lsGet("spotme.plan", null), openHist: null, confirmDel: null, confirmDiscard: false, confirmRm: null, confirmFinish: false, libQ: "", libC: "", libE: "", progEx: null, showTable: false, rest: savedRest && savedRest.end > Date.now() - 120000 ? savedRest : null, bFilter: "all", histMode: lsGet("spotme.histMode", "cal"), calMonth: null, calDay: null,
-  pad: null, statsTab: lsGet("spotme.statsTab", "lifts"), bwOpen: {}, bwDel: null };
+  pad: null, statsTab: lsGet("spotme.statsTab", "lifts"), bwOpen: {}, bwDel: null, foodWho: null, foodDay: null, foodAll: false };
 if (state.plan && (!state.plan.cat || !CATS[state.plan.cat])) state.plan = null;
 const savePlan = () => lsSet("spotme.plan", state.plan);
-const ROUTES = ["train", "plan", "workout", "badges", "history", "progress", "library"];
+const ROUTES = ["train", "plan", "workout", "food", "badges", "history", "progress", "library"];
 const route = () => { const h = (location.hash || "").slice(1); return ROUTES.includes(h) ? h : "train"; };
 if (state.plan && route() !== "plan") { state.plan = null; savePlan(); }
 function go(r) { if (location.hash !== "#" + r) location.hash = r; else render(); window.scrollTo(0, 0); }
@@ -407,7 +489,7 @@ function renderChrome() {
 function render() {
   deferRender = false; renderChrome();
   const r = route(); let h;
-  if (r === "plan") h = vPlan(); else if (r === "workout") h = vWorkout(); else if (r === "badges") h = vBadges(); else if (r === "history") h = vHistory(); else if (r === "progress") h = vProgress(); else if (r === "library") h = vLibrary(); else h = vTrain();
+  if (r === "plan") h = vPlan(); else if (r === "workout") h = vWorkout(); else if (r === "food") h = vFood(); else if (r === "badges") h = vBadges(); else if (r === "history") h = vHistory(); else if (r === "progress") h = vProgress(); else if (r === "library") h = vLibrary(); else h = vTrain();
   if (Store.mode === "cloud" && !Store.loaded && Store.hid) h = `<div class="notice">Loading your shared log…</div>` + h;
   const main = $("#main");
   main.innerHTML = `<div class="wrap stack">${h}</div>`;
@@ -461,8 +543,8 @@ function vTrain() {
   const ws = weekStart(Date.now());
   h += `<section><div class="sec-h"><h2>${ic("calendar")}This week</h2></div><div class="week">` + ["a", "b"].map(x => {
     const wk = sorted().filter(w => w.startedAt >= ws && (w.athletes || []).includes(x) && volume(w, x).n > 0);
-    let v = 0, n = 0; const days = new Set(); wk.forEach(w => { const r = volume(w, x); v += r.v; n += r.n; days.add((new Date(w.startedAt).getDay() + 6) % 7); });
-    return `<div class="wk"><div class="who">${av(x)}<span class="t">${esc(nameOf(x))}</span></div><dl><div><dt>Days</dt><dd class="num">${days.size}</dd></div><div><dt>Sets</dt><dd class="num">${n}</dd></div><div><dt>Lb</dt><dd class="num">${fmtK(v)}</dd></div></dl><div class="days">${[0, 1, 2, 3, 4, 5, 6].map(i => `<i class="${days.has(i) ? "on" : ""}"></i>`).join("")}</div></div>`;
+    let v = 0, n = 0, cal = 0, noBw = false; const days = new Set(); wk.forEach(w => { const r = volume(w, x), c = calOf(w, x); v += r.v; n += r.n; if (c == null) noBw = true; else cal += c; days.add((new Date(w.startedAt).getDay() + 6) % 7); });
+    return `<div class="wk"><div class="who">${av(x)}<span class="t">${esc(nameOf(x))}</span></div><dl><div><dt>Days</dt><dd class="num">${days.size}</dd></div><div><dt>Sets</dt><dd class="num">${n}</dd></div><div><dt>Lb</dt><dd class="num">${fmtK(v)}</dd></div></dl><div class="wk-cal">${mi("flame")}${noBw ? `<span>Log a body weight to see calories</span>` : `<span><b class="num">${fmtN(cal)}</b> cal burned</span>`}</div><div class="days">${[0, 1, 2, 3, 4, 5, 6].map(i => `<i class="${days.has(i) ? "on" : ""}"></i>`).join("")}</div></div>`;
   }).join("") + `</div></section>`;
   return h;
 }
@@ -660,7 +742,7 @@ function vHistory() {
   const list = sorted().filter(w => w.finishedAt);
   if (!list.length) return `<section>${pageTitle("history", "calendar", "History")}<div class="empty"><b>No finished workouts yet</b><span>Pick a workout on the Train tab, log your sets and tap Finish.</span><a class="btn primary" href="#train">Start training</a></div></section>`;
   const mode = state.histMode;
-  let h = `<section>${pageTitle("history", "calendar", "History", `<span class="hint num">${list.length} workouts</span>`)}
+  let h = `<section>${pageTitle("history", "calendar", "History", `<span class="hint num">${list.length} workout${list.length === 1 ? "" : "s"}</span>`)}
   <div class="segbar"><button data-act="hist-mode" data-m="cal" aria-pressed="${mode === "cal"}">${ic("calendar")}Calendar</button><button data-act="hist-mode" data-m="list" aria-pressed="${mode === "list"}">${ic("list")}List</button></div>`;
   if (mode === "cal") return h + vCal(list) + `</section>`;
   h += `<div class="hist">`; let month = "";
@@ -675,7 +757,7 @@ function vHistory() {
 function whoOf(w) { const ath = w.athletes || []; const did = ath.filter(a => volume(w, a).n > 0); return did.length ? did : ath; }
 function histItem(w, open) {
   const d = new Date(w.startedAt), ath = w.athletes || [];
-  let h = `<div class="h-item"><button class="h-sum" data-act="hist" data-id="${esc(w.id)}" aria-expanded="${open}"><span class="h-date"><b class="num">${d.getDate()}</b><span>${d.toLocaleDateString(undefined, { weekday: "short" })}</span></span><span><b style="font-family:var(--display);font-size:1.2rem;text-transform:uppercase">${esc(catTitle(w))}</b>${w.where === "home" ? ` <span class="pill">${mi("home")}Home</span>` : ""}<br><span class="meta num">${fmtDur(durOf(w))} · ${ath.map(a => esc(nameOf(a)) + " " + (w.focus === "cardio" ? cardioMins(w, a) + " min" : volume(w, a).n + " sets")).join(" · ")}</span></span><span>${ath.map(a => `${av(a)}`).join(" ")}</span></button>`;
+  let h = `<div class="h-item"><button class="h-sum" data-act="hist" data-id="${esc(w.id)}" aria-expanded="${open}"><span class="h-date"><b class="num">${d.getDate()}</b><span>${d.toLocaleDateString(undefined, { weekday: "short" })}</span></span><span><b style="font-family:var(--display);font-size:1.2rem;text-transform:uppercase">${esc(catTitle(w))}</b>${w.where === "home" ? ` <span class="pill">${mi("home")}Home</span>` : ""}<br><span class="meta num">${fmtDur(durOf(w))} · ${ath.map(a => { const c = calOf(w, a); return esc(nameOf(a)) + " " + (w.focus === "cardio" ? cardioMins(w, a) + " min" : volume(w, a).n + " sets") + (c ? ", " + fmtN(c) + " cal" : ""); }).join(" · ")}</span></span><span>${ath.map(a => `${av(a)}`).join(" ")}</span></button>`;
   if (open) {
     h += `<div class="h-body">` + exList(w).map(([, e]) => { const ex = EXM[e.id]; const rows = ath.map(a => { const s = workSets(e, a); return s.length ? `<div>${av(a)}<span class="num">${s.map(x => esc(fmtSet(ex, x))).join(", ")}</span></div>` : ""; }).join(""); return rows || e.note ? `<div class="h-ex"><b>${esc(ex.n)}</b>${rows}${e.note ? `<div><i>${esc(e.note)}</i></div>` : ""}</div>` : ""; }).join("") +
       `<div class="row"><button class="btn small" data-act="repeat" data-id="${esc(w.id)}">${ic("repeat")}Repeat</button>${state.confirmDel === w.id ? `<button class="btn small danger" data-act="del-yes" data-id="${esc(w.id)}">${ic("trash")}Delete for good</button><button class="btn small ghost" data-act="del-no">Keep</button>` : `<button class="btn small ghost danger" data-act="del" data-id="${esc(w.id)}">${ic("trash")}Delete</button>`}</div></div>`;
@@ -768,6 +850,46 @@ function bodyCard(a) {
   }
   return h + `</div>`;
 }
+/* --- Food --- One log per person per day. Totals use calories and grams per serving × servings. */
+const fmtG = v => v >= 10 ? String(Math.round(v)) : String(r1(v));
+const todayStr = () => dstr(Date.now());
+const shiftDay = (day, n) => { const d = new Date(day + "T12:00"); d.setDate(d.getDate() + n); return dstr(d.getTime()); };
+const nextMonth = m => { let [y, mo] = m.split("-").map(Number); if (++mo > 12) { mo = 1; y++; } return y + "-" + String(mo).padStart(2, "0"); };
+const foodWho = () => state.foodWho || me();
+const foodDay = () => { const t = todayStr(); return state.foodDay && state.foodDay < t ? state.foodDay : t; };
+const foodDayLabel = day => day === todayStr() ? "Today" : day === shiftDay(todayStr(), -1) ? "Yesterday" : new Date(day + "T12:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+const foodFor = () => nameOf(foodWho()) + " · " + foodDayLabel(foodDay());
+const fmtQ = q => String(+(+q).toFixed(2)); // servings: 0.25, 1.5, 2
+const servTxt = e => e.q === 1 ? (e.s || "1 serving") : fmtQ(e.q) + " × " + (e.s || "serving");
+const macroTxt = (x, q = 1) => `P ${fmtG(x.p * q)} · C ${fmtG(x.c * q)} · F ${fmtG(x.f * q)}`;
+const dayFood = (a, day) => { const m = Store.food[day.slice(0, 7)]; return m ? Object.entries(m[a] || {}).filter(([, e]) => e.d === day).sort((x, y) => x[1].t - y[1].t) : []; };
+// Calories add up the rounded row numbers, so the total matches the list.
+const foodTot = list => list.reduce((s, [, e]) => ({ k: s.k + Math.round(e.k * e.q), p: s.p + e.p * e.q, c: s.c + e.c * e.q, f: s.f + e.f * e.q }), { k: 0, p: 0, c: 0, f: 0 });
+function vFood() {
+  const a = foodWho(), today = todayStr(), day = foodDay(), mo = day.slice(0, 7);
+  Store.watchFood(mo);
+  const list = dayFood(a, day), tot = foodTot(list), burn = dayCal(a, day), kc = 4 * tot.p + 4 * tot.c + 9 * tot.f;
+  const loading = Store.mode === "cloud" && !!Store.hid && !Store.foodLoaded[mo] && !list.length;
+  let h = `<section>${pageTitle("food", "food", "Food")}
+  <div class="segbar" role="group" aria-label="Whose food">${["a", "b"].map(x => `<button data-act="food-who" data-a="${x}" aria-pressed="${a === x}">${av(x)}${esc(nameOf(x))}</button>`).join("")}</div>
+  <div class="day-nav"><button class="icon-btn" data-act="food-day" data-d="-1" aria-label="Previous day">${ic("backArrow")}</button><b>${esc(foodDayLabel(day))}</b><button class="icon-btn" data-act="food-day" data-d="1" aria-label="Next day"${day === today ? " disabled" : ""}>${ic("chev")}</button></div>
+  <div class="food-sum"><div class="food-big"><b class="num">${fmtN(tot.k)}</b><span>cal eaten</span></div>
+  <div class="macros">${[["p", "Protein", 4], ["c", "Carbs", 4], ["f", "Fat", 9]].map(([k, n, m]) => `<div><b class="num">${fmtG(tot[k])} g</b><span>${n}</span>${kc ? `<span class="pct num">${Math.round(m * tot[k] / kc * 100)}% of cal</span>` : ""}</div>`).join("")}</div>
+  <div class="burn">${mi("flame")}${burn.cal == null ? `<span>Log a body weight to see calories burned.</span><button class="btn small ghost" data-act="weigh" data-a="${a}">Log weight</button>` : burn.n ? `<span>Burned working out: <b class="num">${fmtN(burn.cal)} cal</b></span>` : `<span>No workout ${day === today ? "yet today" : "this day"}.</span>`}</div></div>
+  <div class="grid2"><button class="btn primary" data-act="food-scan">${ic("scan")}Scan</button><button class="btn" data-act="food-manual">${ic("plus")}Add by hand</button></div></section>`;
+  h += `<section><div class="sec-h"><h2>${ic("list")}Log</h2>${list.length ? `<span class="hint num">${list.length} item${list.length === 1 ? "" : "s"}</span>` : ""}</div>`;
+  if (loading) h += `<div class="notice">Loading…</div>`;
+  else if (!list.length) h += `<div class="empty"><b>Nothing logged ${day === today ? "yet" : "this day"}</b><span>Scan the barcode on a package, or add a food by hand.</span></div>`;
+  else h += `<div class="food-list">${list.map(([id, e]) => `<button class="food-row" data-act="food-entry" data-id="${esc(id)}"><span class="fr-t"><span class="nm">${esc(e.n)}</span><span class="sub">${esc([e.b, servTxt(e)].filter(Boolean).join(" · "))}</span></span><span class="kc"><b class="num">${fmtN(e.k * e.q)}</b><span class="num">${macroTxt(e, e.q)}</span></span></button>`).join("")}</div>`;
+  h += `</section>`;
+  // Foods used before, newest first: + adds one serving, tapping the name picks the servings.
+  const mine = Object.entries(Store.foods).sort((x, y) => y[1].t - x[1].t);
+  if (mine.length) {
+    const shown = state.foodAll ? mine : mine.slice(0, 8);
+    h += `<section><div class="sec-h"><h2>${ic("star")}Your foods</h2><span class="hint">+ adds one serving</span></div><div class="food-list">${shown.map(([fid, f]) => `<div class="my-food"><button class="food-row" data-act="food-pick" data-fid="${esc(fid)}"><span class="fr-t"><span class="nm">${esc(f.n)}</span><span class="sub">${esc([f.b, fmtN(f.k) + " cal per " + (f.s || "serving")].filter(Boolean).join(" · "))}</span></span></button><button class="icon-btn add" data-act="food-quick" data-fid="${esc(fid)}" aria-label="Add one serving of ${esc(f.n)}">${ic("plus")}</button></div>`).join("")}</div>${mine.length > 8 ? `<button class="btn small ghost" data-act="food-all">${state.foodAll ? "Show fewer" : `Show all ${mine.length}`}</button>` : ""}</section>`;
+  }
+  return h;
+}
 function niceTicks(min, max, n) { if (max === min) { max = min + 1; min = Math.max(0, min - 1); } const raw = (max - min) / n; const mag = Math.pow(10, Math.floor(Math.log10(raw))); const st = [1, 2, 2.5, 5, 10].map(x => x * mag).find(x => raw <= x); const lo = Math.floor(min / st) * st, hi = Math.ceil(max / st) * st; const t = []; for (let v = lo; v <= hi + st / 2; v += st) t.push(+v.toFixed(6)); return t; }
 const shortD = ms => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 function lineChart(id, series, W, fmt, opts) {
@@ -841,8 +963,9 @@ function refreshLib() { const inSheet = !$("#sheet").hidden && sheetCtx && sheet
 
 /* ================= Sheets ================= */
 let sheetCtx = null;
-function openSheet(html, ctx) { sheetCtx = ctx || null; $("#sheetIn").innerHTML = html; $("#sheet").hidden = false; document.body.style.overflow = "hidden"; $(".sheet-panel").scrollTop = 0; }
-function closeSheet(force) { if (sheetCtx && sheetCtx.locked && !force) return; if (sheetCtx && sheetCtx.prev) { state.libC = sheetCtx.prev.c; state.libQ = sheetCtx.prev.q; state.libE = sheetCtx.prev.e; } $("#sheet").hidden = true; document.body.style.overflow = ""; sheetCtx = null; }
+// The camera only runs while the scan sheet is showing.
+function openSheet(html, ctx) { stopScan(); sheetCtx = ctx || null; $("#sheetIn").innerHTML = html; $("#sheet").hidden = false; document.body.style.overflow = "hidden"; $(".sheet-panel").scrollTop = 0; }
+function closeSheet(force) { if (sheetCtx && sheetCtx.locked && !force) return; stopScan(); if (sheetCtx && sheetCtx.prev) { state.libC = sheetCtx.prev.c; state.libQ = sheetCtx.prev.q; state.libE = sheetCtx.prev.e; } $("#sheet").hidden = true; document.body.style.overflow = ""; sheetCtx = null; }
 const closeBtn = `<button class="icon-btn" data-act="close" aria-label="Close">${ic("x")}</button>`;
 function howTo(id) {
   const e = EXM[id]; if (!e) return;
@@ -896,6 +1019,8 @@ function settingsSheet() {
   <div class="grid2"><button class="btn" data-act="export">${ic("download")}Export</button><label class="btn" for="importFile">${ic("upload")}Import</label></div><input type="file" id="importFile" accept="application/json,.json" hidden>
   <p class="meta" style="margin:0">Spot Me version ${APP_VERSION} · ${EX.length} exercises</p>`);
   if (cloud) drawQR();
+  // Load every month of food, so Export has all of it.
+  for (let m = FOOD_START; m <= todayStr().slice(0, 7); m = nextMonth(m)) Store.watchFood(m);
 }
 // The invite names who it's for (the other person), so the partner's phone opens as them.
 const inviteLink = () => location.origin + location.pathname + "#join=" + (Store.hid || "") + "&me=" + (lsGet("spotme.me", "a") === "a" ? "b" : "a");
@@ -943,8 +1068,178 @@ function summarySheet(w) {
     for (const [, e] of exList(w)) { const ex = EXM[e.id]; let b = 0, bs = null; for (const s of workSets(e, a)) { const m = metric(ex, s); if (m > b) { b = m; bs = s; } } if (!b) continue;
       let prev = 0, had = false; for (const x of sorted()) { if (x.startedAt >= before) continue; for (const [, e2] of exList(x)) if (e2.id === e.id) for (const s of workSets(e2, a)) { had = true; prev = Math.max(prev, metric(ex, s)); } }
       if (!had) newB.push(ex.n); else if (b > prev + .01) prs.push(ex.n + " " + fmtSet(ex, bs)); }
-    return `<div class="wk"><div class="who">${av(a)}<span class="t">${esc(nameOf(a))}</span></div><dl><div><dt>Sets</dt><dd class="num">${v.n}</dd></div><div><dt>${w.focus === "cardio" ? "Min" : "Lb"}</dt><dd class="num">${w.focus === "cardio" ? cardioMins(w, a) : fmtN(v.v)}</dd></div><div><dt>PRs</dt><dd class="num">${prs.length}</dd></div></dl>${newB.map(n => `<div class="pr-flag">${mi("medal")} New badge: ${esc(n)}</div>`).join("")}${prs.map(p => `<div class="pr-flag">${mi("trophy")} Best ever: ${esc(p)}</div>`).join("")}</div>`; }).join("");
+    const cal = calOf(w, a);
+    return `<div class="wk"><div class="who">${av(a)}<span class="t">${esc(nameOf(a))}</span></div><dl><div><dt>Sets</dt><dd class="num">${v.n}</dd></div><div><dt>${w.focus === "cardio" ? "Min" : "Lb"}</dt><dd class="num">${w.focus === "cardio" ? cardioMins(w, a) : fmtN(v.v)}</dd></div><div><dt>PRs</dt><dd class="num">${prs.length}</dd></div></dl><div class="wk-cal">${mi("flame")}${cal == null ? `<span>Log a body weight to see calories</span>` : `<span>About <b class="num">${fmtN(cal)}</b> cal burned</span>`}</div>${newB.map(n => `<div class="pr-flag">${mi("medal")} New badge: ${esc(n)}</div>`).join("")}${prs.map(p => `<div class="pr-flag">${mi("trophy")} Best ever: ${esc(p)}</div>`).join("")}</div>`; }).join("");
   openSheet(`<div class="sheet-top"><div><div class="eyebrow">Workout complete · ${fmtDur(durOf(w))}</div><h1>${esc(catTitle(w))} done</h1></div>${closeBtn}</div><div class="prs">${rows}</div><p class="meta" style="margin:0">Every exercise you logged has its badge refilled.</p><a class="btn primary block" href="#badges" data-act="close">${ic("medal")}See badges</a>`);
+}
+
+/* ================= Food: scanning and adding =================
+   Barcodes are read on the phone (the browser's BarcodeDetector where it has one, otherwise the
+   zxing-wasm build of it, fetched once from jsDelivr), then looked up in Open Food Facts, a free,
+   open food database. Your own foods are checked first, so anything scanned or typed in once is
+   found again, even offline. */
+const BD_URL = "https://fastly.jsdelivr.net/npm/barcode-detector@3.2.3/dist/es/ponyfill.min.js";
+const OFF_API = "https://world.openfoodfacts.org/api/v2/product/";
+const FOOD_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e"];
+let detP = null;
+function detector() {
+  return detP || (detP = (async () => {
+    if ("BarcodeDetector" in window) { try { const f = await window.BarcodeDetector.getSupportedFormats(); if (FOOD_FORMATS.every(x => f.includes(x))) return new window.BarcodeDetector({ formats: FOOD_FORMATS }); } catch (e) {} }
+    const m = await import(BD_URL); return new m.BarcodeDetector({ formats: FOOD_FORMATS });
+  })().catch(e => { detP = null; throw e; }));
+}
+let scanS = null, scanResume = false;
+const scanMsg = t => { const m = $("#scanMsg"); if (m) m.textContent = t; };
+const scanOpen = () => !!(sheetCtx && sheetCtx.kind === "scan" && $("#scanV"));
+async function startScan() {
+  stopScan();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { scanMsg("The camera isn't available here. Take a photo or type the number instead."); return; }
+  let det; try { det = await detector(); } catch (e) { scanMsg("Couldn't load the scanner. Check your connection, or type the number."); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }); }
+  catch (e) { if (scanOpen()) scanMsg(e && e.name === "NotAllowedError" ? "Camera access is off for Spot Me. Allow it in your phone's settings, or take a photo instead." : "Couldn't start the camera. Take a photo or type the number instead."); return; }
+  if (!scanOpen() || scanS) { stream.getTracks().forEach(t => t.stop()); return; }
+  const v = $("#scanV"), s = scanS = { stream, on: true, t: 0 };
+  v.srcObject = stream; try { await v.play(); } catch (e) {}
+  scanMsg("Point the camera at the barcode");
+  const loop = async () => {
+    if (!s.on) return;
+    try { if (v.readyState >= 2) { const hit = (await det.detect(v)).find(x => /^\d{6,14}$/.test(x.rawValue)); if (hit && s.on) { try { navigator.vibrate && navigator.vibrate(40); } catch (e) {} foodLookup(hit.rawValue, hit.format); return; } } } catch (e) {}
+    if (s.on) s.t = setTimeout(loop, 150);
+  };
+  loop();
+}
+function stopScan() { const s = scanS; if (!s) return; scanS = null; s.on = false; clearTimeout(s.t); s.stream.getTracks().forEach(t => t.stop()); const v = $("#scanV"); if (v) v.srcObject = null; }
+// A photo instead of the live camera (sharper up close, and works if camera access is off).
+async function scanPhoto(file) {
+  stopScan(); scanMsg("Reading the barcode…");
+  try {
+    const det = await detector(), bmp = await createImageBitmap(file);
+    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), cv = document.createElement("canvas");
+    cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k); cv.getContext("2d").drawImage(bmp, 0, 0, cv.width, cv.height); if (bmp.close) bmp.close();
+    const hit = (await det.detect(cv)).find(x => /^\d{6,14}$/.test(x.rawValue));
+    if (hit) return foodLookup(hit.rawValue, hit.format);
+    scanMsg("No barcode found in that photo. Try closer, with the barcode flat and sharp, or type the number.");
+  } catch (e) { scanMsg("Couldn't read that photo. Try again, or type the number."); }
+}
+// UPC-E (the short code on small packages) written out as the full 12-digit UPC-A.
+function upcE2A(c) {
+  if (!/^[01]\d{7}$/.test(c)) return null; const d = c.slice(1, 7), x = +d[5];
+  const m = x <= 2 ? d.slice(0, 2) + x + "0000" + d.slice(2, 5) : x === 3 ? d.slice(0, 3) + "00000" + d.slice(3, 5) : x === 4 ? d.slice(0, 4) + "00000" + d[4] : d.slice(0, 5) + "0000" + x;
+  return c[0] + m + c[7];
+}
+// The ways one product's code can be written: Open Food Facts files UPC-A codes as 13 digits.
+function codeVariants(code, format) {
+  const out = [code];
+  if (code.length === 12) out.unshift("0" + code);
+  if (code.length === 13 && code[0] === "0") out.push(code.slice(1));
+  if (code.length === 8 && format !== "ean_8") { const a = upcE2A(code); if (a) out.push("0" + a, a); }
+  return [...new Set(out)];
+}
+const offName = p => cleanStr(p.product_name_en || p.product_name || p.generic_name, 80);
+// Nutrition per serving from an Open Food Facts product; per 100 g when there's no serving size.
+function offFood(p, code) {
+  const n = isObj(p.nutriments) ? p.nutriments : {}, num = v => { const x = parseFloat(v); return isFinite(x) && x >= 0 ? x : null; };
+  const kcal = sfx => { const k = num(n["energy-kcal" + sfx]); if (k != null) return k; const kj = num(n["energy-kj" + sfx]) ?? num(n["energy" + sfx]); return kj == null ? null : kj / 4.184; };
+  const per = sfx => ({ k: kcal(sfx), p: num(n["proteins" + sfx]), c: num(n["carbohydrates" + sfx]), f: num(n["fat" + sfx]) });
+  const has = x => [x.k, x.p, x.c, x.f].some(v => v != null), mul = (v, m) => v == null ? null : v * m;
+  const sq = num(p.serving_quantity), ss = cleanStr(p.serving_size, 40);
+  let v = per("_serving"), s = ss || "1 serving";
+  if (!has(v)) {
+    const h = per("_100g"); if (!has(h)) return null;
+    if (sq > 0 && sq < 2000) { const m = sq / 100; v = { k: mul(h.k, m), p: mul(h.p, m), c: mul(h.c, m), f: mul(h.f, m) }; s = ss || fmtW(r1(sq)) + " g"; }
+    else { v = h; s = "100 g"; }
+  }
+  const P = v.p || 0, C = v.c || 0, Fa = v.f || 0, K = v.k != null ? v.k : 4 * P + 4 * C + 9 * Fa;
+  if (K > 5000 || P > 500 || C > 500 || Fa > 500) return null;
+  return { n: offName(p) || "Unnamed product", b: cleanStr(String(p.brands || "").split(",")[0], 60), s, k: r1(K), p: r1(P), c: r1(C), f: r1(Fa), code };
+}
+async function offLookup(code, format) {
+  let name = "";
+  for (const c of codeVariants(code, format)) {
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 12000); let j = null;
+    try { const r = await fetch(OFF_API + c + ".json?fields=product_name,product_name_en,generic_name,brands,serving_size,serving_quantity,nutriments", { signal: ctl.signal }); if (r.ok) j = await r.json(); else if (r.status !== 404) throw new Error("HTTP " + r.status); }
+    finally { clearTimeout(tm); }
+    if (!j || j.status !== 1 || !isObj(j.product)) continue;
+    const f = offFood(j.product, c); if (f) return { food: f };
+    name = name || offName(j.product);
+  }
+  return { name };
+}
+function ownFood(code, format) { for (const c of codeVariants(code, format)) { const f = Store.foods["bc" + c]; if (f) return ["bc" + c, f]; } return null; }
+async function foodLookup(raw, format) {
+  stopScan();
+  const code = String(raw || "").replace(/\D/g, "");
+  if (code.length < 6 || code.length > 14) { scanMsg("That number doesn't look right. Check the digits under the bars."); return; }
+  const own = ownFood(code, format); if (own) { foodSheet({ food: own[1], fid: own[0], q: 1, src: "mine" }); return; }
+  scanMsg("Looking up " + code + "…");
+  let r = null, offline = false;
+  try { r = await offLookup(code, format); } catch (e) { offline = true; }
+  if (!sheetCtx || sheetCtx.kind !== "scan") return; // closed while it was looking
+  if (r && r.food) foodSheet({ food: r.food, fid: "bc" + r.food.code, q: 1, src: "off" });
+  else manualSheet({ code, name: r && r.name, why: offline ? "offline" : "missing" });
+}
+function scanSheet() {
+  openSheet(`<div class="sheet-top"><div><div class="eyebrow">${esc(foodFor())}</div><h2>${ic("scan")}Scan a barcode</h2></div>${closeBtn}</div>
+  <div class="scan"><video id="scanV" playsinline muted autoplay></video><div class="scan-frame" aria-hidden="true"></div><p class="scan-msg" id="scanMsg" role="status">Starting the camera…</p></div>
+  <div class="grid2"><label class="btn" for="scanPhoto" data-act="scan-photo">${ic("camera")}Take a photo</label><button class="btn" data-act="scan-type">${ic("edit")}Type it in</button></div>
+  <input type="file" id="scanPhoto" accept="image/*" capture="environment" hidden>
+  <div class="code-row" id="codeRow" hidden><div class="field"><label for="codeIn">Barcode number</label><input id="codeIn" inputmode="numeric" pattern="[0-9]*" maxlength="14" autocomplete="off" placeholder="The digits under the bars"></div><button class="btn primary block" data-act="scan-lookup">${ic("check")}Look it up</button></div>
+  <p class="meta" style="margin:0">Nutrition facts come from Open Food Facts, a free food database. If it doesn't have something, copy the label in once and Spot Me remembers it.</p>`, { kind: "scan" });
+  startScan();
+}
+// One food: pick the servings, then add it (or, for something already logged, save or remove).
+function foodSheet(ctx) {
+  ctx.kind = "food"; const f = ctx.food, q = ctx.q, ed = ctx.entry;
+  openSheet(`<div class="sheet-top"><div><div class="eyebrow">${esc(ed ? nameOf(ed.a) + " · " + foodDayLabel(f.d) : foodFor())}</div><h2 class="food-title">${esc(f.n)}</h2>${f.b ? `<div class="meta">${esc(f.b)}</div>` : ""}</div>${closeBtn}</div>
+  <div class="meta">Per ${esc(f.s || "serving")}: <b class="num">${fmtN(f.k)} cal</b> · protein ${fmtG(f.p)} g · carbs ${fmtG(f.c)} g · fat ${fmtG(f.f)} g</div>
+  <div class="label">Servings</div>
+  <div class="qty"><button class="btn" data-act="fq-step" data-d="-0.25" aria-label="A quarter serving less"${q <= .25 ? " disabled" : ""}>${ic("minus")}</button><b class="num">${fmtQ(q)}</b><button class="btn" data-act="fq-step" data-d="0.25" aria-label="A quarter serving more">${ic("plus")}</button></div>
+  <div class="chips qchips">${[.5, 1, 1.5, 2, 3].map(v => `<button class="chip" data-act="fq-set" data-q="${v}" aria-pressed="${q === v}">${fmtQ(v)}</button>`).join("")}</div>
+  <div class="food-tot"><b class="num">${fmtN(f.k * q)} cal</b><span class="meta num">Protein ${fmtG(f.p * q)} g · Carbs ${fmtG(f.c * q)} g · Fat ${fmtG(f.f * q)} g</span></div>
+  ${ed ? `<div class="grid2"><button class="btn danger" data-act="food-del">${ic("trash")}Remove</button><button class="btn primary" data-act="food-save">${ic("check")}Save</button></div>` : `<button class="btn primary block" data-act="food-add">${ic("plus")}Add</button>`}
+  <div class="row" style="justify-content:center"><button class="btn small ghost" data-act="food-fix">${ic("edit")}${ctx.src === "off" ? "Numbers wrong? Fix them" : "Edit the numbers"}</button>${ctx.src === "mine" ? `<button class="btn small ghost danger" data-act="food-forget">Forget this food</button>` : ""}</div>`, ctx);
+}
+// Typing a food in: something new, a barcode the database doesn't have, or fixing the numbers.
+function manualSheet(o) {
+  const f = o.food || {}, v = x => x == null ? "" : esc(String(x));
+  const lead = o.why === "missing" ? `<div class="notice">Barcode ${esc(o.code)} isn't in the food database${o.name ? ` with nutrition facts (it's listed as “${esc(o.name)}”)` : ""}. Copy the numbers from the label once and it's remembered next time.</div>`
+    : o.why === "offline" ? `<div class="notice">Couldn't reach the food database. Check your connection, or copy the numbers from the label.</div>` : "";
+  openSheet(`<div class="sheet-top"><div><div class="eyebrow">${esc(o.entry ? nameOf(o.entry.a) + " · " + foodDayLabel(f.d) : foodFor())}</div><h2>${o.food ? "Edit the numbers" : "Add a food"}</h2></div>${closeBtn}</div>${lead}
+  <div class="field"><label for="mf-n">Name</label><input id="mf-n" maxlength="80" autocomplete="off" value="${v(f.n || o.name)}" placeholder="Chicken burrito bowl"></div>
+  <div class="field"><label for="mf-s">Serving size</label><input id="mf-s" maxlength="40" autocomplete="off" value="${v(f.s)}" placeholder="1 bowl, 2 tbsp (32 g)…"></div>
+  <div class="grid2"><div class="field"><label for="mf-k">Calories</label><input id="mf-k" inputmode="decimal" autocomplete="off" value="${v(f.k)}"></div><div class="field"><label for="mf-p">Protein (g)</label><input id="mf-p" inputmode="decimal" autocomplete="off" value="${v(f.p)}"></div></div>
+  <div class="grid2"><div class="field"><label for="mf-c">Carbs (g)</label><input id="mf-c" inputmode="decimal" autocomplete="off" value="${v(f.c)}"></div><div class="field"><label for="mf-f">Fat (g)</label><input id="mf-f" inputmode="decimal" autocomplete="off" value="${v(f.f)}"></div></div>
+  <p class="meta" style="margin:0">For one serving, as on the label. Leave calories blank to work them out from protein, carbs and fat.</p>
+  <button class="btn primary block" data-act="mf-save">${ic("check")}${o.entry ? "Save" : "Save and add"}</button>`, { ...o, kind: "manual" });
+}
+function manualSave() {
+  const o = sheetCtx; if (!o || o.kind !== "manual") return;
+  const val = id => numOrNull($("#" + id).value), n = cleanStr($("#mf-n").value, 80), s = cleanStr($("#mf-s").value, 40) || "1 serving";
+  let k = val("mf-k"); const p = val("mf-p"), c = val("mf-c"), fa = val("mf-f");
+  if (!n) { toast("Give the food a name."); return; }
+  if ([k, p, c, fa].every(x => x == null)) { toast("Enter the calories, or the protein, carbs and fat."); return; }
+  if (k == null) k = 4 * (p || 0) + 4 * (c || 0) + 9 * (fa || 0);
+  if (!(k >= 0 && k <= 5000) || [p, c, fa].some(x => x != null && !(x >= 0 && x <= 500))) { toast("Those numbers look off. Check them against the label."); return; }
+  const old = o.food || {}, code = okCode(o.code) ? String(o.code) : okCode(old.code) ? old.code : "";
+  const food = { n, b: old.b || "", s, k: r1(k), p: r1(p || 0), c: r1(c || 0), f: r1(fa || 0), code };
+  const fid = o.fid || (code ? "bc" + code : uid("m"));
+  closeSheet(true);
+  if (o.entry) {
+    const { a, m, id } = o.entry; Store.updFood(a, m, id, { n: food.n, s: food.s, k: food.k, p: food.p, c: food.c, f: food.f });
+    if (Store.foods[fid]) Store.saveFood(fid, { ...Store.foods[fid], ...food }); toast("Saved"); return;
+  }
+  addEntry(fid, food, o.q || 1);
+}
+// Log servings of a food on the day being viewed, and remember the food for next time.
+function addEntry(fid, f, q) {
+  const a = foodWho(), day = foodDay(), now = Date.now();
+  // A past day gets the same time of day, so things added in a row stay in order.
+  const e = { d: day, t: day === dstr(now) ? now : new Date(day + "T" + new Date(now).toTimeString().slice(0, 8)).getTime(), n: f.n, b: f.b || "", s: f.s || "", q, k: f.k, p: f.p, c: f.c, f: f.f, fid };
+  if (okCode(f.code)) e.code = f.code;
+  Store.addFood(a, uid("f"), e);
+  Store.saveFood(fid, { n: f.n, b: f.b || "", s: f.s || "", k: f.k, p: f.p, c: f.c, f: f.f, code: okCode(f.code) ? f.code : "", t: now, u: ((Store.foods[fid] || {}).u || 0) + 1 });
+  toast(`Added ${f.n}: ${fmtN(f.k * q)} cal${a !== me() ? " for " + nameOf(a) : ""}`);
 }
 
 /* ================= Playlist ideas ================= */
@@ -1038,7 +1333,10 @@ function tick() { warmTick(); document.querySelectorAll("[data-elapsed]").forEac
 setInterval(tick, 1000);
 let wakeLock = null;
 async function keepAwake(on) { try { if (on && !wakeLock && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.addEventListener("release", () => { wakeLock = null; }); } else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; } } catch (e) { wakeLock = null; } }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && route() === "workout" && activeWorkout()) keepAwake(true); if (document.visibilityState === "hidden") Store.flushAll(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && route() === "workout" && activeWorkout()) keepAwake(true); if (document.visibilityState === "hidden") Store.flushAll();
+  // The camera stops while the app is in the background and picks up again on return.
+  if (document.visibilityState === "hidden" && scanS) { stopScan(); scanResume = true; }
+  else if (document.visibilityState === "visible" && scanResume) { scanResume = false; if (scanOpen()) startScan(); } });
 
 /* ================= Actions ================= */
 const logOf = (w, k, a) => clone((w.ex[k].log && w.ex[k].log[a]) || []);
@@ -1203,7 +1501,26 @@ document.addEventListener("click", ev => {
     case "bw-del": state.bwDel = b.dataset.a + "|" + b.dataset.d; render(); break;
     case "bw-del-no": state.bwDel = null; render(); break;
     case "bw-del-yes": Store.delBody(b.dataset.a, b.dataset.d); state.bwDel = null; toast("Weigh-in deleted"); break;
-    case "weigh": state.statsTab = "body"; lsSet("spotme.statsTab", "body"); state.weighFor = me(); go("progress"); break;
+    case "weigh": state.statsTab = "body"; lsSet("spotme.statsTab", "body"); state.weighFor = b.dataset.a || me(); go("progress"); break;
+    case "food-who": state.foodWho = b.dataset.a; render(); break;
+    case "food-day": { const d = shiftDay(foodDay(), +b.dataset.d); state.foodDay = d >= todayStr() ? null : d; render(); break; }
+    case "food-all": state.foodAll = !state.foodAll; render(); break;
+    case "food-scan": scanSheet(); break;
+    case "food-manual": manualSheet({}); break;
+    case "food-entry": { const a = foodWho(), m = foodDay().slice(0, 7), e = Store.food[m] && Store.food[m][a][b.dataset.id]; if (e) foodSheet({ food: e, fid: e.fid, q: e.q, entry: { a, m, id: b.dataset.id } }); break; }
+    case "food-pick": { const f = Store.foods[b.dataset.fid]; if (f) foodSheet({ food: f, fid: b.dataset.fid, q: 1, src: "mine" }); break; }
+    case "food-quick": { const f = Store.foods[b.dataset.fid]; if (f) addEntry(b.dataset.fid, f, 1); break; }
+    case "fq-step": if (sheetCtx && sheetCtx.kind === "food") { sheetCtx.q = Math.max(.25, Math.min(50, r2(sheetCtx.q + +b.dataset.d))); foodSheet(sheetCtx); } break;
+    case "fq-set": if (sheetCtx && sheetCtx.kind === "food") { sheetCtx.q = +b.dataset.q; foodSheet(sheetCtx); } break;
+    case "food-add": { const c = sheetCtx; if (!c || c.kind !== "food") break; closeSheet(true); addEntry(c.fid, c.food, c.q); break; }
+    case "food-save": { const c = sheetCtx; if (!c || !c.entry) break; closeSheet(true); Store.updFood(c.entry.a, c.entry.m, c.entry.id, { q: c.q }); toast("Saved"); break; }
+    case "food-del": { const c = sheetCtx; if (!c || !c.entry) break; closeSheet(true); Store.delFood(c.entry.a, c.entry.m, c.entry.id); toast("Removed " + c.food.n); break; }
+    case "food-fix": { const c = sheetCtx; if (!c || c.kind !== "food") break; manualSheet({ food: c.food, fid: c.fid, code: c.food.code, entry: c.entry, q: c.q }); break; }
+    case "food-forget": { const c = sheetCtx; if (!c || c.kind !== "food") break; closeSheet(true); Store.forgetFood(c.fid); toast("Removed from your foods"); break; }
+    case "mf-save": manualSave(); break;
+    case "scan-photo": stopScan(); scanMsg("Take a photo of the barcode"); break;
+    case "scan-type": { stopScan(); scanMsg("Camera off. Type the number below."); const r = $("#codeRow"); if (r) { r.hidden = false; const i = $("#codeIn"); if (i) i.focus(); } break; }
+    case "scan-lookup": { const i = $("#codeIn"); foodLookup(i ? i.value : ""); break; }
     case "stats-tab": state.statsTab = b.dataset.t; lsSet("spotme.statsTab", state.statsTab); state.pad = null; render(); break;
     case "gym-eq": { const g = b.dataset.g, on = gymEqs(), s = clone(S()); s.gymEq = on.includes(g) ? on.filter(x => x !== g) : GEAR.map(x => x[0]).filter(x => x === g || on.includes(x)); if (!s.gymEq.length) { toast("Keep at least one kind of gear on."); break; } Store.saveSettings(s); break; }
     case "wu": { if (!w) break; const { k, a } = b.dataset, i = +b.dataset.i, log = logOf(w, k, a); log[i].wu = !log[i].wu; setLog(w, k, a, log); render(); break; }
@@ -1255,7 +1572,7 @@ document.addEventListener("click", ev => {
     case "save-settings": { const s = clone(S()); for (const a of ["a", "b"]) { s.athletes[a].goal = $("#gl-" + a).value; } s.rest = +$("#st-rest").value; s.bar = +$("#st-bar").value; s.yellow = +$("#st-y").value; s.red = Math.max(s.yellow + 1, +$("#st-r").value); Store.saveSettings(s); closeSheet(); toast("Settings saved"); break; }
     case "copy-invite": { const t = inviteLink(); if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => toast("Invite link copied"), () => toast("Long-press the link to copy it")); else toast("Long-press the link to copy it"); break; }
     case "join-other": closeSheet(); joinSheet(); break;
-    case "export": { const blob = new Blob([JSON.stringify({ app: "spot-me", v: 1, exported: new Date().toISOString(), settings: S(), workouts: Store.workouts, body: Store.body }, null, 1)], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "spot-me-backup-" + dstr(Date.now()) + ".json"; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); break; }
+    case "export": { const blob = new Blob([JSON.stringify({ app: "spot-me", v: 1, exported: new Date().toISOString(), settings: S(), workouts: Store.workouts, body: Store.body, food: Store.food, foods: Store.foods }, null, 1)], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "spot-me-backup-" + dstr(Date.now()) + ".json"; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); break; }
     case "welcome-join": { const v = $("#w-code").value, hid = parseJoin(v); if (!hid) { toast("That doesn't look like an invite link or code."); break; } closeSheet(true); handleJoin(hid, joinWho(v)); break; }
     case "log-who": state.logWho = b.dataset.a; state.pad = null; state.confirmFinish = false; render(); break;
     case "hist-mode": state.histMode = b.dataset.m; lsSet("spotme.histMode", state.histMode); render(); break;
@@ -1277,6 +1594,7 @@ document.addEventListener("input", ev => {
 });
 document.addEventListener("change", async ev => {
   if (ev.target.id === "progSel") { state.progEx = ev.target.value; render(); }
+  if (ev.target.id === "scanPhoto") { const f = ev.target.files[0]; ev.target.value = ""; if (f) scanPhoto(f); else if (scanOpen()) startScan(); return; }
   if (ev.target.id === "importFile" && ev.target.files[0]) {
     try { const data = JSON.parse(await ev.target.files[0].text()); if (data.app !== "spot-me") throw new Error("not a backup");
       // Only well-formed workouts with plain ids get in; anything else in the file is skipped.
@@ -1284,12 +1602,17 @@ document.addEventListener("change", async ev => {
       let n = 0; for (const id in (data.workouts || {})) { const x = data.workouts[id]; if (Store.workouts[id] || !okId(id) || !isObj(x) || !(+x.startedAt > 0) || !(x.athletes == null || Array.isArray(x.athletes)) || !(x.ex == null || isObj(x.ex)) || !Object.keys(x.ex || {}).every(okId)) continue; x.id = id; Store.create(x); n++; }
       // Weigh-ins: only days not already logged here.
       const bd = normBody(data.body); let nb = 0; for (const a of ["a", "b"]) for (const day in bd[a]) if (!(Store.body[a] || {})[day]) { Store.setBody(a, day, bd[a][day]); nb++; }
-      if (data.settings) Store.saveSettings(normSettings(data.settings)); closeSheet(); toast(`Imported ${n} workout${n === 1 ? "" : "s"}${nb ? ` and ${nb} weigh-in${nb === 1 ? "" : "s"}` : ""}.`);
+      // Food: entries not already in the log, and saved foods not already saved.
+      let nf = 0; const fd = isObj(data.food) ? data.food : {};
+      for (const m in fd) { if (!/^\d{4}-\d\d$/.test(m)) continue; const d = normFood(fd[m]); for (const a of ["a", "b"]) for (const id in d[a]) { const e = d[a][id], em = e.d.slice(0, 7); if (!okId(id) || (Store.food[em] && Store.food[em][a][id])) continue; Store.watchFood(em); Store.addFood(a, id, e); nf++; } }
+      const fs = normFoods(data.foods); for (const fid in fs) if (okId(fid) && !Store.foods[fid]) Store.saveFood(fid, fs[fid]);
+      if (data.settings) Store.saveSettings(normSettings(data.settings)); closeSheet(); toast(`Imported ${n} workout${n === 1 ? "" : "s"}${nb ? `, ${nb} weigh-in${nb === 1 ? "" : "s"}` : ""}${nf ? `, ${nf} food${nf === 1 ? "" : "s"}` : ""}.`);
     } catch (e) { toast("That file isn't a Spot Me backup."); }
   }
 });
 document.addEventListener("keydown", ev => {
   if (ev.key === "Escape" && !$("#sheet").hidden) { closeSheet(); return; }
+  if (ev.key === "Enter" && ev.target.id === "codeIn") { ev.preventDefault(); foodLookup(ev.target.value); return; }
   // A hardware keyboard types on the number pad too.
   if (!state.pad || typing() || ev.metaKey || ev.ctrlKey || ev.altKey || !$("#sheet").hidden) return;
   if (/^[0-9]$/.test(ev.key)) padKey(ev.key); else if (ev.key === "." || ev.key === ",") padKey("."); else if (ev.key === "Backspace") padKey("bs");
