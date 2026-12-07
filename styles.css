@@ -105,6 +105,8 @@ section{display:flex;flex-direction:column;gap:12px}
 .resume .btn.alt{background:transparent;color:inherit;border:1px solid currentColor}
 .resume .stale{color:inherit;opacity:.85;margin-top:6px}
 /* Train page: gym gear chips and the busy-now links */
+.train-bar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.train-bar .where-seg{align-self:center}
 .gear-row{display:flex;flex-direction:column;gap:6px}
 .gear-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 .gear-t{border:1px solid var(--line);background:var(--surface);border-radius:10px;min-height:54px;padding:6px 2px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:.76rem;font-weight:700;line-height:1.1;text-align:center;color:var(--muted)}

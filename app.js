@@ -63,7 +63,7 @@ const eqPill = eq => `<span class="pill">${mi(eq)}${EQ[eq]}</span>`;
 // Equipment and focus pills for an exercise; full-body days also name the muscle group.
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + `<span class="pill">${esc(CATS[ex.cat].opts[ex.opt])}</span>`;
 
-const APP_VERSION = 19; // keep in step with CACHE in sw.js
+const APP_VERSION = 20; // keep in step with CACHE in sw.js
 
 /* ================= Utils ================= */
 const $ = s => document.querySelector(s);
@@ -454,7 +454,8 @@ function vTrain() {
   else if (state.plan) h += `<div class="resume"><div><div class="eyebrow">Planned</div><h3>${esc(CATS[state.plan.cat].n)}</h3><div style="opacity:.75;font-size:.9rem">${state.plan.items.length} exercises ready</div></div><a class="btn block" href="#plan">${ic("list")}Open plan</a></div>`;
   const sug = suggestCat(a);
   const atHome = lsGet("spotme.where", "gym") === "home";
-  h += `<section>${pageTitle("train", "bolt", "Pick a workout", gearBtn())}${whereSeg()}${atHome ? "" : gymGear()}${busyRow()}<div class="cats">` + PLAN_ORDER.map(c => {
+  // Body weight lives on Stats; this button gets there with the keypad already open.
+  h += `<section>${pageTitle("train", "bolt", "Pick a workout", gearBtn())}<div class="train-bar"><button class="btn small" data-act="weigh">${ic("scale")}Body weight</button>${whereSeg()}</div>${atHome ? "" : gymGear()}${busyRow()}<div class="cats">` + PLAN_ORDER.map(c => {
     const cc = catCounts(a, c, atHome), tot = catEx(c).filter(e => !atHome || HOME.has(e.id)).length, last = catLast(a, c);
     const parts = []; if (cc.r) parts.push(`${cc.r} overdue`); if (cc.y) parts.push(`${cc.y} due`); if (cc.g) parts.push(`${cc.g} fresh`);
     return `<button class="cat${c === sug ? " next" : ""}" data-act="cat" data-c="${c}">${c === sug ? '<span class="flag">Up next</span>' : ""}<span class="ci">${catIcon(c, 44)}</span><span><b>${CATS[c].n}</b><div class="sub">${last ? "Last done " + agoText(last) : "Not done yet"} · ${tot} moves${parts.length ? "<br>" + parts.join(" · ") : ""}</div>
@@ -1206,6 +1207,7 @@ document.addEventListener("click", ev => {
     case "bw-del": state.bwDel = b.dataset.a + "|" + b.dataset.d; render(); break;
     case "bw-del-no": state.bwDel = null; render(); break;
     case "bw-del-yes": Store.delBody(b.dataset.a, b.dataset.d); state.bwDel = null; toast("Weigh-in deleted"); break;
+    case "weigh": state.statsTab = "body"; lsSet("spotme.statsTab", "body"); state.weighFor = me(); go("progress"); break;
     case "stats-tab": state.statsTab = b.dataset.t; lsSet("spotme.statsTab", state.statsTab); state.pad = null; render(); break;
     case "gym-eq": { const g = b.dataset.g, on = gymEqs(), s = clone(S()); s.gymEq = on.includes(g) ? on.filter(x => x !== g) : GEAR.map(x => x[0]).filter(x => x === g || on.includes(x)); if (!s.gymEq.length) { toast("Keep at least one kind of gear on."); break; } Store.saveSettings(s); break; }
     case "wu": { if (!w) break; const { k, a } = b.dataset, i = +b.dataset.i, log = logOf(w, k, a); log[i].wu = !log[i].wu; setLog(w, k, a, log); render(); break; }
@@ -1299,7 +1301,8 @@ document.addEventListener("keydown", ev => {
   ev.preventDefault();
 });
 window.addEventListener("hashchange", () => { const j = parseJoin(location.hash); if (j) { handleJoin(j, joinWho(location.hash)); return; } state.confirmDiscard = false; state.confirmRm = null; state.confirmFinish = false; state.pad = null;
-  if (route() !== "plan" && state.plan) { state.plan = null; savePlan(); } /* leaving the plan screen any way (Back, tabs, swipe) drops the plan */ render(); window.scrollTo(0, 0); if (route() === "workout" && activeWorkout()) keepAwake(true); });
+  if (route() !== "plan" && state.plan) { state.plan = null; savePlan(); } /* leaving the plan screen any way (Back, tabs, swipe) drops the plan */ render(); window.scrollTo(0, 0); if (route() === "workout" && activeWorkout()) keepAwake(true);
+  if (state.weighFor) { const a = state.weighFor; state.weighFor = null; if (route() === "progress") bwOpen(a); } });
 let rsT; window.addEventListener("resize", () => { clearTimeout(rsT); rsT = setTimeout(() => { if (route() === "progress") render(); }, 200); });
 window.addEventListener("pagehide", () => Store.flushAll());
 
