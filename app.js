@@ -75,7 +75,7 @@ const muscles = ex => String(ex.m || "").split(",").map(s => s.trim()).filter(Bo
 const muPills = ex => muscles(ex).map((m, i) => `<span class="pill mu${i ? "" : " main"}">${esc(m)}</span>`).join("");
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + muPills(ex);
 
-const APP_VERSION = 28; // keep in step with CACHE in sw.js
+const APP_VERSION = 29; // keep in step with CACHE in sw.js
 // The Food tab (food log, barcode scanning, plate photos) is switched off for now; the user asked on
 // 2026-12-07. Set this to true to bring it back. Food already logged stays in Firestore and in backups.
 const FOOD_ON = false;
@@ -89,7 +89,10 @@ function deepMerge(t, p) { for (const k in p) { if (isObj(p[k]) && isObj(t[k])) 
 const DAY = 864e5;
 const dstr = ms => { const d = new Date(ms); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 const startOfDay = ms => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
-const weekStart = ms => { const d = new Date(startOfDay(ms)); return d.getTime() - ((d.getDay() + 6) % 7) * DAY; };
+// Weeks run Sunday to Saturday, the US way. weekAdd steps whole weeks; the extra half day keeps a
+// daylight-saving change (a 23 or 25 hour day) from landing on the wrong Sunday.
+const weekStart = ms => { const d = new Date(startOfDay(ms)); d.setDate(d.getDate() - d.getDay()); return d.getTime(); };
+const weekAdd = (ws, n) => weekStart(ws + (n * 7 + .5) * DAY);
 const daysAgo = ms => Math.round((startOfDay(Date.now()) - startOfDay(ms)) / DAY);
 const agoText = ms => { if (ms == null) return "never"; const d = daysAgo(ms); return d === 0 ? "today" : d === 1 ? "yesterday" : d + " days ago"; };
 const fmtN = n => Math.round(n).toLocaleString();
@@ -563,10 +566,11 @@ function vTrain() {
     <div class="fbar" aria-hidden="true">${["g", "y", "r", "l"].map(k => cc[k] ? `<i class="${k}" style="flex:${cc[k]}"></i>` : "").join("")}</div></span><span class="chev">${ic("chev")}</span></button>`;
   }).join("") + `</div></section>`;
   h += `<button class="btn block" data-act="playlist">${ic("music")}Suggest a Spotify playlist</button>`;
-  const ws = weekStart(Date.now());
-  h += `<section><div class="sec-h"><h2>${ic("calendar")}This week</h2></div><div class="week">` + ["a", "b"].map(x => {
+  const ws = weekStart(Date.now()), sat = new Date(ws); sat.setDate(sat.getDate() + 6);
+  const span = sat.getMonth() === new Date(ws).getMonth() ? `${shortD(ws)}–${sat.getDate()}` : `${shortD(ws)} – ${shortD(sat)}`;
+  h += `<section><div class="sec-h"><h2>${ic("calendar")}This week</h2><span class="hint">${span}</span></div><div class="week">` + ["a", "b"].map(x => {
     const wk = sorted().filter(w => w.startedAt >= ws && (w.athletes || []).includes(x) && volume(w, x).n > 0);
-    let v = 0, n = 0, cal = 0, noBw = false; const days = new Set(); wk.forEach(w => { const r = volume(w, x), c = calOf(w, x); v += r.v; n += r.n; if (c == null) noBw = true; else cal += c; days.add((new Date(w.startedAt).getDay() + 6) % 7); });
+    let v = 0, n = 0, cal = 0, noBw = false; const days = new Set(); wk.forEach(w => { const r = volume(w, x), c = calOf(w, x); v += r.v; n += r.n; if (c == null) noBw = true; else cal += c; days.add(new Date(w.startedAt).getDay()); });
     return `<div class="wk"><div class="who">${av(x)}<span class="t">${esc(nameOf(x))}</span></div><dl><div><dt>Days</dt><dd class="num">${days.size}</dd></div><div><dt>Sets</dt><dd class="num">${n}</dd></div><div><dt>Lb</dt><dd class="num">${fmtK(v)}</dd></div></dl><div class="wk-cal">${mi("flame")}${noBw ? `<span>Log a body weight to see calories</span>` : `<span><b class="num">${fmtN(cal)}</b> cal burned</span>`}</div><div class="days">${[0, 1, 2, 3, 4, 5, 6].map(i => `<i class="${days.has(i) ? "on" : ""}"></i>`).join("")}</div></div>`;
   }).join("") + `</div></section>`;
   return h;
@@ -803,12 +807,12 @@ function vCal(list) {
   const inMonth = list.filter(w => { const d = new Date(w.startedAt); return d.getFullYear() === y && d.getMonth() === mo; });
   // Default to the month's latest workout day, also when the picked day's workout was deleted.
   if (!state.calDay || !byDay[state.calDay] || !state.calDay.startsWith(y + "-" + String(mo + 1).padStart(2, "0"))) state.calDay = inMonth.length ? dstr(inMonth[0].startedAt) : null;
-  const lead = (first.getDay() + 6) % 7, today = dstr(Date.now()), isNow = cur === now.getFullYear() * 12 + now.getMonth();
+  const lead = first.getDay(), today = dstr(Date.now()), isNow = cur === now.getFullYear() * 12 + now.getMonth();
   const label = first.toLocaleDateString(undefined, { month: "long", year: "numeric" });
   const kind = s => s.has("a") && s.has("b") ? "ab" : s.has("b") ? "b" : "a";
   const kindN = { a: nameOf("a"), b: nameOf("b"), ab: "Both" };
   let h = `<div class="cal"><div class="cal-nav"><button class="icon-btn" data-act="cal-mv" data-d="-1" aria-label="Previous month">${ic("backArrow")}</button><b>${esc(label)}</b><button class="icon-btn" data-act="cal-mv" data-d="1" aria-label="Next month" ${isNow ? "disabled" : ""}>${ic("chev")}</button></div>
-  <div class="cal-grid">${["M", "T", "W", "T", "F", "S", "S"].map(d => `<span class="cal-wd">${d}</span>`).join("")}${"<span></span>".repeat(lead)}`;
+  <div class="cal-grid">${["S", "M", "T", "W", "T", "F", "S"].map(d => `<span class="cal-wd">${d}</span>`).join("")}${"<span></span>".repeat(lead)}`;
   for (let d = 1; d <= days; d++) {
     const k = y + "-" + String(mo + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0"), e = byDay[k];
     if (!e) { h += `<span class="cal-d${k === today ? " today" : ""}"><span class="num">${d}</span></span>`; continue; }
@@ -852,8 +856,8 @@ function vProgress() {
     let heavy = 0; for (const w of sorted()) for (const [, e] of exList(w)) if (e.id === ex.id) for (const s of workSets(e, a)) heavy = Math.max(heavy, +s.w || 0);
     return `<div class="wk"><div class="who">${av(a)}<span class="t">${esc(nameOf(a))}</span></div><dl><div><dt>${ex.cardio ? "Top level" : "Heaviest" + (u === "kg" ? " kg" : "")}</dt><dd class="num">${ex.cardio ? fmtW(heavy || null) : fmtU(heavy || null, u)}</dd></div><div><dt>${ex.cardio ? "Minutes" : ex.time ? "Longest" : usesReps ? "Reps" : "1RM"}</dt><dd class="num">${fmtN(kg ? r.best / LB : r.best)}</dd></div><div><dt>Done</dt><dd class="num">${r.count}×</dd></div></dl><span class="meta">Best: ${esc(fmtSet(ex, r.bestSet))}</span></div>`;
   }).join("") + `</div></section>`;
-  const ws0 = weekStart(Date.now()); const weeks = []; for (let i = 7; i >= 0; i--) weeks.push(ws0 - i * 7 * DAY);
-  const vol = ["a", "b"].map(a => ({ a, name: nameOf(a), color: `var(--${a})`, vals: weeks.map(ws => sorted().filter(w => w.startedAt >= ws && w.startedAt < ws + 7 * DAY).reduce((s, w) => s + volume(w, a).v, 0)) })).filter(s => s.vals.some(v => v > 0));
+  const ws0 = weekStart(Date.now()); const weeks = []; for (let i = 7; i >= 0; i--) weeks.push(weekAdd(ws0, -i));
+  const vol = ["a", "b"].map(a => ({ a, name: nameOf(a), color: `var(--${a})`, vals: weeks.map(ws => sorted().filter(w => w.startedAt >= ws && w.startedAt < weekAdd(ws, 1)).reduce((s, w) => s + volume(w, a).v, 0)) })).filter(s => s.vals.some(v => v > 0));
   if (vol.length) h += `<section><div class="sec-h"><h3>${ic("calendar")}Weekly volume</h3><span class="hint">Lifting only, lb lifted</span></div><div class="chart" id="c2"><div class="legend">${vol.map(s => `<span><i style="background:${s.color};height:10px;width:10px"></i>${esc(s.name)}</span>`).join("")}</div>${barChart("c2", weeks, vol, W)}</div></section>`;
   return h;
 }
