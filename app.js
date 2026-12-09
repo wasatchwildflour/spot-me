@@ -1,6 +1,8 @@
 import { CATS, CAT_ORDER, PLAN_ORDER, LIFT_CATS, EQ, EQ_GROUPS, HOME, WHERE, EX, EXM } from "./exercises.js";
 import { firebaseConfig } from "./config.js";
 import { catIcon } from "./cat-icons.js";
+// Date helpers (weeks run Sunday to Saturday) and the month grid live in calendar.js so other apps can reuse them.
+import { DAY, dstr, startOfDay, weekStart, weekAdd, daysAgo, monthOf, monthPrefix, inMonth, monthGrid } from "./calendar.js";
 
 /* ================= Icons ================= */
 const IC = {
@@ -75,7 +77,7 @@ const muscles = ex => String(ex.m || "").split(",").map(s => s.trim()).filter(Bo
 const muPills = ex => muscles(ex).map((m, i) => `<span class="pill mu${i ? "" : " main"}">${esc(m)}</span>`).join("");
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + muPills(ex);
 
-const APP_VERSION = 29; // keep in step with CACHE in sw.js
+const APP_VERSION = 30; // keep in step with CACHE in sw.js
 // The Food tab (food log, barcode scanning, plate photos) is switched off for now; the user asked on
 // 2026-12-07. Set this to true to bring it back. Food already logged stays in Firestore and in backups.
 const FOOD_ON = false;
@@ -86,14 +88,6 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&a
 const clone = o => JSON.parse(JSON.stringify(o));
 const isObj = v => v && typeof v === "object" && !Array.isArray(v);
 function deepMerge(t, p) { for (const k in p) { if (isObj(p[k]) && isObj(t[k])) deepMerge(t[k], p[k]); else t[k] = (isObj(p[k]) || Array.isArray(p[k])) ? clone(p[k]) : p[k]; } return t; }
-const DAY = 864e5;
-const dstr = ms => { const d = new Date(ms); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
-const startOfDay = ms => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
-// Weeks run Sunday to Saturday, the US way. weekAdd steps whole weeks; the extra half day keeps a
-// daylight-saving change (a 23 or 25 hour day) from landing on the wrong Sunday.
-const weekStart = ms => { const d = new Date(startOfDay(ms)); d.setDate(d.getDate() - d.getDay()); return d.getTime(); };
-const weekAdd = (ws, n) => weekStart(ws + (n * 7 + .5) * DAY);
-const daysAgo = ms => Math.round((startOfDay(Date.now()) - startOfDay(ms)) / DAY);
 const agoText = ms => { if (ms == null) return "never"; const d = daysAgo(ms); return d === 0 ? "today" : d === 1 ? "yesterday" : d + " days ago"; };
 const fmtN = n => Math.round(n).toLocaleString();
 const fmtK = v => v >= 1000 ? (v / 1000).toFixed(v >= 100000 ? 0 : 1).replace(/\.0$/, "") + "k" : fmtN(v);
@@ -800,26 +794,19 @@ function histItem(w, open) {
   return h + `</div>`;
 }
 function vCal(list) {
-  const now = new Date(), cur = state.calMonth || (now.getFullYear() * 12 + now.getMonth());
-  const y = Math.floor(cur / 12), mo = cur % 12, first = new Date(y, mo, 1), days = new Date(y, mo + 1, 0).getDate();
+  const cur = state.calMonth || monthOf(Date.now());
   const byDay = {};
   for (const w of list) { const k = dstr(w.startedAt); (byDay[k] = byDay[k] || { w: [], who: new Set() }).w.push(w); whoOf(w).forEach(a => byDay[k].who.add(a)); }
-  const inMonth = list.filter(w => { const d = new Date(w.startedAt); return d.getFullYear() === y && d.getMonth() === mo; });
+  const thisMonth = list.filter(w => inMonth(w.startedAt, cur));
   // Default to the month's latest workout day, also when the picked day's workout was deleted.
-  if (!state.calDay || !byDay[state.calDay] || !state.calDay.startsWith(y + "-" + String(mo + 1).padStart(2, "0"))) state.calDay = inMonth.length ? dstr(inMonth[0].startedAt) : null;
-  const lead = first.getDay(), today = dstr(Date.now()), isNow = cur === now.getFullYear() * 12 + now.getMonth();
-  const label = first.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  if (!state.calDay || !byDay[state.calDay] || !state.calDay.startsWith(monthPrefix(cur))) state.calDay = thisMonth.length ? dstr(thisMonth[0].startedAt) : null;
   const kind = s => s.has("a") && s.has("b") ? "ab" : s.has("b") ? "b" : "a";
   const kindN = { a: nameOf("a"), b: nameOf("b"), ab: "Both" };
-  let h = `<div class="cal"><div class="cal-nav"><button class="icon-btn" data-act="cal-mv" data-d="-1" aria-label="Previous month">${ic("backArrow")}</button><b>${esc(label)}</b><button class="icon-btn" data-act="cal-mv" data-d="1" aria-label="Next month" ${isNow ? "disabled" : ""}>${ic("chev")}</button></div>
-  <div class="cal-grid">${["S", "M", "T", "W", "T", "F", "S"].map(d => `<span class="cal-wd">${d}</span>`).join("")}${"<span></span>".repeat(lead)}`;
-  for (let d = 1; d <= days; d++) {
-    const k = y + "-" + String(mo + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0"), e = byDay[k];
-    if (!e) { h += `<span class="cal-d${k === today ? " today" : ""}"><span class="num">${d}</span></span>`; continue; }
-    const kd = kind(e.who);
-    h += `<button class="cal-d on ${kd}${k === today ? " today" : ""}" data-act="cal-day" data-d="${k}" aria-pressed="${state.calDay === k}" aria-label="${esc(new Date(y, mo, d).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}: ${esc(kindN[kd])}, ${e.w.map(w => esc(catTitle(w))).join(", ")}"><span class="num">${d}</span></button>`;
-  }
-  h += `</div><div class="cal-key"><span><i class="ck a"></i>${av("a", 18)}${esc(nameOf("a"))}</span><span><i class="ck b"></i>${av("b", 18)}${esc(nameOf("b"))}</span><span><i class="ck ab"></i>Both</span><span class="meta num" style="margin-left:auto">${inMonth.length} this month</span></div></div>`;
+  let h = monthGrid({
+    month: cur, selected: state.calDay, canNext: cur !== monthOf(Date.now()), prevIcon: ic("backArrow"), nextIcon: ic("chev"),
+    day: k => { const e = byDay[k]; if (!e) return null; const kd = kind(e.who); return { cls: kd, label: kindN[kd] + ", " + e.w.map(w => catTitle(w)).join(", ") }; },
+    footer: `<div class="cal-key"><span><i class="ck a"></i>${av("a", 18)}${esc(nameOf("a"))}</span><span><i class="ck b"></i>${av("b", 18)}${esc(nameOf("b"))}</span><span><i class="ck ab"></i>Both</span><span class="meta num" style="margin-left:auto">${thisMonth.length} this month</span></div>`,
+  });
   const sel = state.calDay && byDay[state.calDay];
   if (sel) h += `<div class="eyebrow" style="margin-top:4px">${esc(new Date(sel.w[0].startedAt).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}</div><div class="hist">${sel.w.map(w => histItem(w, sel.w.length === 1 || state.openHist === w.id)).join("")}</div>`;
   else h += `<div class="meta" style="text-align:center">No workouts this month.</div>`;
@@ -1859,7 +1846,7 @@ document.addEventListener("click", ev => {
     case "welcome-join": { const v = $("#w-code").value, hid = parseJoin(v); if (!hid) { toast("That doesn't look like an invite link or code."); break; } closeSheet(true); handleJoin(hid, joinWho(v)); break; }
     case "log-who": state.logWho = b.dataset.a; state.pad = null; state.confirmFinish = false; render(); break;
     case "hist-mode": state.histMode = b.dataset.m; lsSet("spotme.histMode", state.histMode); render(); break;
-    case "cal-mv": { const n = new Date(); state.calMonth = (state.calMonth || n.getFullYear() * 12 + n.getMonth()) + +b.dataset.d; state.calDay = null; state.openHist = null; render(); break; }
+    case "cal-mv": { state.calMonth = (state.calMonth || monthOf(Date.now())) + +b.dataset.d; state.calDay = null; state.openHist = null; render(); break; }
     case "cal-day": state.calDay = b.dataset.d; state.openHist = null; state.confirmDel = null; render(); break;
     case "pause": if (!w || w.pausedAt) break; Store.patch(w.id, { pausedAt: Date.now() }, 0); state.rest = null; keepAwake(false); render(); break;
     case "unpause": if (!w || !w.pausedAt) break; Store.patch(w.id, { pausedAt: null, pausedMs: (w.pausedMs || 0) + (Date.now() - w.pausedAt) }, 0); keepAwake(true); render(); break;
