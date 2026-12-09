@@ -75,7 +75,7 @@ const muscles = ex => String(ex.m || "").split(",").map(s => s.trim()).filter(Bo
 const muPills = ex => muscles(ex).map((m, i) => `<span class="pill mu${i ? "" : " main"}">${esc(m)}</span>`).join("");
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + muPills(ex);
 
-const APP_VERSION = 27; // keep in step with CACHE in sw.js
+const APP_VERSION = 28; // keep in step with CACHE in sw.js
 // The Food tab (food log, barcode scanning, plate photos) is switched off for now; the user asked on
 // 2026-12-07. Set this to true to bring it back. Food already logged stays in Firestore and in backups.
 const FOOD_ON = false;
@@ -312,6 +312,11 @@ function sorted() { if (_sv !== Store.ver) { _sorted = Object.values(Store.worko
 // shows the newest one its owner is in; with none of their own, the other person's, to follow along.
 const openWorkouts = () => sorted().filter(w => !w.finishedAt);
 const activeWorkout = () => { const open = openWorkouts(); return open.find(w => (w.athletes || []).includes(me())) || open[0] || null; };
+// A finished workout opened from History to fix or fill in (the "edit" page). It uses the same
+// screen as a workout in progress, minus the clock, rest timer and Finish.
+const editWo = () => { const w = state.editId && Store.workouts[state.editId]; return w && w.finishedAt ? w : null; };
+const curWo = () => route() === "edit" ? editWo() : activeWorkout();
+const editable = w => !!w && (!w.finishedAt || w.id === state.editId);
 const exList = w => Object.entries(w.ex || {}).filter(([, v]) => v && !v.removed && EXM[v.id]).sort((a, b) => (a[1].o || 0) - (b[1].o || 0));
 const workSets = (e, a) => ((e.log && e.log[a]) || []).filter(s => s && s.d && !s.wu && +s.r > 0);
 const metric = (ex, s) => ex.time || ex.cardio ? (+s.r || 0) : (!(+s.w) ? (+s.r || 0) : e1rm(+s.w, +s.r));
@@ -462,11 +467,11 @@ const alternatives = (id, exclude, where) => { const ex = EXM[id], gym = where !
 
 /* ================= App state & routing ================= */
 const savedRest = lsGet("spotme.rest", null);
-const state = { view: lsGet("spotme.me", "a"), plan: lsGet("spotme.plan", null), openHist: null, confirmDel: null, confirmDiscard: false, confirmRm: null, confirmFinish: false, libQ: "", libC: "", libE: "", progEx: null, showTable: false, rest: savedRest && savedRest.end > Date.now() - 120000 ? savedRest : null, bFilter: "all", histMode: lsGet("spotme.histMode", "cal"), calMonth: null, calDay: null,
+const state = { view: lsGet("spotme.me", "a"), plan: lsGet("spotme.plan", null), openHist: null, editId: null, confirmDel: null, confirmDiscard: false, confirmRm: null, confirmFinish: false, libQ: "", libC: "", libE: "", progEx: null, showTable: false, rest: savedRest && savedRest.end > Date.now() - 120000 ? savedRest : null, bFilter: "all", histMode: lsGet("spotme.histMode", "cal"), calMonth: null, calDay: null,
   pad: null, statsTab: lsGet("spotme.statsTab", "lifts"), bwOpen: {}, bwDel: null, foodWho: null, foodDay: null, foodAll: false };
 if (state.plan && (!state.plan.cat || !CATS[state.plan.cat])) state.plan = null;
 const savePlan = () => lsSet("spotme.plan", state.plan);
-const ROUTES = ["train", "plan", "workout", ...(FOOD_ON ? ["food"] : []), "badges", "history", "progress", "library"];
+const ROUTES = ["train", "plan", "workout", "edit", ...(FOOD_ON ? ["food"] : []), "badges", "history", "progress", "library"];
 const route = () => { const h = (location.hash || "").slice(1); return ROUTES.includes(h) ? h : "train"; };
 if (state.plan && route() !== "plan") { state.plan = null; savePlan(); }
 function go(r) { if (location.hash !== "#" + r) location.hash = r; else render(); window.scrollTo(0, 0); }
@@ -493,7 +498,7 @@ function renderChrome() {
   const r = route(), act = activeWorkout();
   const red = EX.filter(e => badge(me(), e.id).s === "r").length;
   document.querySelectorAll("#tabs a").forEach(a => {
-    const t = a.dataset.tab; const on = t === r || (t === "train" && (r === "plan" || r === "workout"));
+    const t = a.dataset.tab; const on = t === r || (t === "train" && (r === "plan" || r === "workout")) || (t === "history" && r === "edit");
     if (t === "food") a.hidden = !FOOD_ON; // starts hidden in index.html, so it doesn't flash while off
     a.setAttribute("aria-current", on ? "page" : "false");
     a.querySelectorAll(".live,.cnt").forEach(x => x.remove());
@@ -505,7 +510,7 @@ function renderChrome() {
 function render() {
   deferRender = false; renderChrome();
   const r = route(); let h;
-  if (r === "plan") h = vPlan(); else if (r === "workout") h = vWorkout(); else if (r === "food") h = vFood(); else if (r === "badges") h = vBadges(); else if (r === "history") h = vHistory(); else if (r === "progress") h = vProgress(); else if (r === "library") h = vLibrary(); else h = vTrain();
+  if (r === "plan") h = vPlan(); else if (r === "workout" || r === "edit") h = vWorkout(); else if (r === "food") h = vFood(); else if (r === "badges") h = vBadges(); else if (r === "history") h = vHistory(); else if (r === "progress") h = vProgress(); else if (r === "library") h = vLibrary(); else h = vTrain();
   if (Store.mode === "cloud" && !Store.loaded && Store.hid) h = `<div class="notice">Loading your shared log…</div>` + h;
   const main = $("#main");
   main.innerHTML = `<div class="wrap stack">${h}</div>`;
@@ -594,8 +599,8 @@ function ringSvg(b, size, sw, label, who) {
 }
 
 function vWorkout() {
-  const w = activeWorkout(); if (!w) return vTrain();
-  const ath = w.athletes || ["a"];
+  const w = curWo(); if (!w) return route() === "edit" ? vHistory() : vTrain();
+  const ath = w.athletes || ["a"], late = !!w.finishedAt; // late: editing it from History
   // Log one person at a time; the toggle switches whose sets are shown.
   if (!ath.includes(state.logWho)) state.logWho = ath.includes(me()) ? me() : ath[0];
   const cur = state.logWho;
@@ -603,21 +608,27 @@ function vWorkout() {
   // The number pad, when it's open on one of this workout's sets.
   const pd = state.pad && state.pad.kind === "set" && state.pad.w === w.id && padCtx(state.pad) ? state.pad : null;
   if (state.pad && state.pad.kind === "set" && !pd) state.pad = null;
-  let h = `<section><div class="wo-head"><div><div class="eyebrow">${new Date(w.startedAt).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}${w.where === "home" ? " · Home" : ""}</div><h1>${esc(catTitle(w))}</h1></div><div class="clock num${paused ? " paused" : ""}" ${elapsedAttrs(w)}></div></div>
+  const day = new Date(w.startedAt).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric", ...(new Date(w.startedAt).getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) });
+  let h = late ? `<section><div class="row"><button class="btn ghost small" data-act="edit-done" style="padding-left:0">${ic("backArrow")}History</button></div>
+  <div class="wo-head"><div><div class="eyebrow">${day} · ${fmtDur(durOf(w))}${w.where === "home" ? " · Home" : ""}</div><h1>${esc(catTitle(w))}</h1></div></div>
+  <div class="paused-note">${ic("edit")}<span><b>Editing a finished workout.</b> Changes save as you go and show on both phones.</span></div></section>`
+  : `<section><div class="wo-head"><div><div class="eyebrow">${day}${w.where === "home" ? " · Home" : ""}</div><h1>${esc(catTitle(w))}</h1></div><div class="clock num${paused ? " paused" : ""}" ${elapsedAttrs(w)}></div></div>
   <div class="row wo-tools">${paused ? `<button class="btn small primary" data-act="unpause">${ic("play")}Resume</button>` : `<button class="btn small" data-act="pause">${ic("pause")}Pause</button>`}<button class="btn small" data-act="playlist">${ic("music")}Playlist</button><button class="btn small fin" data-act="finish-ask" aria-expanded="${!!state.confirmFinish}">${ic("flag")}Finish</button></div>
   ${state.confirmFinish ? finishConfirm(w) : ""}
-  ${paused ? `<div class="paused-note">${ic("pause")}<span><b>Workout paused.</b> The clock is stopped. Tap Resume when you're back.</span></div>` : ""}${warmCard(w)}</section>
-  <div class="who-tog${ath.length > 1 ? "" : " solo"}" role="group" aria-label="Whose sets to log">${ath.map(a => { const v = volume(w, a), l = lastSet(w, a); return `<button data-act="log-who" data-a="${a}" aria-pressed="${a === cur}">${av(a, 34)}<span><b>${esc(nameOf(a))}</b><span class="num">${w.focus === "cardio" ? `${cardioMins(w, a)} min logged` : `${v.n} set${v.n === 1 ? "" : "s"} · ${fmtK(v.v)} lb`}</span>${l ? `<span class="last-set num">${esc(l.ex.n)} ${esc(fmtSet(l.ex, l.s))}</span>` : ""}</span></button>`; }).join("")}</div>
-  ${ath.length > 1 ? `<p class="meta log-for">Logging for <b>${esc(nameOf(cur))}</b>${cur !== me() ? " (from your phone)" : ""}. Tap the other name to log theirs. Sets show up on both phones.</p>` : ""}<section>`;
+  ${paused ? `<div class="paused-note">${ic("pause")}<span><b>Workout paused.</b> The clock is stopped. Tap Resume when you're back.</span></div>` : ""}${warmCard(w)}</section>`;
+  h += `<div class="who-tog${ath.length > 1 ? "" : " solo"}" role="group" aria-label="Whose sets to log">${ath.map(a => { const v = volume(w, a), l = lastSet(w, a); return `<button data-act="log-who" data-a="${a}" aria-pressed="${a === cur}">${av(a, 34)}<span><b>${esc(nameOf(a))}</b><span class="num">${w.focus === "cardio" ? `${cardioMins(w, a)} min logged` : `${v.n} set${v.n === 1 ? "" : "s"} · ${fmtK(v.v)} lb`}</span>${l ? `<span class="last-set num">${esc(l.ex.n)} ${esc(fmtSet(l.ex, l.s))}</span>` : ""}</span></button>`; }).join("")}</div>
+  ${ath.length > 1 ? (late ? `<p class="meta log-for">Showing <b>${esc(nameOf(cur))}</b>'s sets. Tap the other name for theirs.</p>` : `<p class="meta log-for">Logging for <b>${esc(nameOf(cur))}</b>${cur !== me() ? " (from your phone)" : ""}. Tap the other name to log theirs. Sets show up on both phones.</p>`) : ""}<section>`;
   const nEx = exList(w).length;
   for (const [k, e] of exList(w)) {
     const ex = EXM[e.id];
     h += `<div class="ex" id="ex-${k}"><div class="ex-h"><div class="grow"><button class="ex-name" data-act="howto" data-id="${ex.id}">${esc(ex.n)}</button><div class="ex-tags">${exTags(ex, w.focus === "full")}</div></div><button class="icon-btn" data-act="howto" data-id="${ex.id}" aria-label="How to do ${esc(ex.n)}">${ic("info")}</button></div>`;
     for (const a of [cur]) {
-      const s = suggest(a, ex, w.id), log = (e.log && e.log[a]) || [], t = target(ex, a);
+      const log = (e.log && e.log[a]) || [], t = target(ex, a);
+      // Targets, "last time" and tips are for lifting now, not for fixing an old workout.
+      const s = late ? null : suggest(a, ex, w.id);
       // "First time: pick a weight…" is no help once a set is in.
-      const tip = s.tip && (s.last || !log.some(x => x && x.d)) ? s.tip : "";
-      h += `<div class="who-h">${av(a)}${esc(nameOf(a))} <span class="meta">${esc(s.tgt)}${s.last ? " · last " + esc(s.last) : ""}</span></div>${tip ? `<div class="meta tip" style="margin-top:-6px">${esc(tip)}</div>` : ""}`;
+      const tip = s && s.tip && (s.last || !log.some(x => x && x.d)) ? s.tip : "";
+      h += `<div class="who-h">${av(a)}${esc(nameOf(a))}${s ? ` <span class="meta">${esc(s.tgt)}${s.last ? " · last " + esc(s.last) : ""}</span>` : ""}</div>${tip ? `<div class="meta tip" style="margin-top:-6px">${esc(tip)}</div>` : ""}`;
       h += `<div class="sets">` + log.map((st, i) => {
         const on = pd && pd.k === k && pd.a === a && pd.i === i ? pd.f : "";
         const fld = f => `<button class="fld${on === f ? " on" : ""}" id="f-${f}-${k}-${a}-${i}" data-act="pad" data-f="${f}" data-k="${k}" data-a="${a}" data-i="${i}" aria-label="${f === "r" ? (t.unit === "sec" ? "Seconds" : t.unit === "min" ? "Minutes" : "Reps") : ex.cardio ? "Level or speed (optional)" : "Weight"}, set ${i + 1}">${fldInner(ex, st, f, t, on === f ? pd : null)}</button>`;
@@ -629,11 +640,11 @@ function vWorkout() {
       <div class="set-tools"><button class="btn small" data-act="add-set" data-k="${k}" data-a="${a}">${ic("plus")}Set</button>${log.length ? `<button class="btn small ghost" data-act="rm-set" data-k="${k}" data-a="${a}">${ic("minus")}Last set</button>` : ""}${ex.eq === "barbell" ? `<button class="btn small ghost" data-act="plates" data-k="${k}" data-a="${a}">${ic("disc")}Plates</button>` : ""}</div>`;
     }
     h += `<textarea class="note-in" id="note-${k}" data-note="${k}" rows="1" placeholder="Notes: seat height, grip, how it felt">${esc(e.note || "")}</textarea>
-    <div class="ex-actions">${state.confirmRm === k ? `<span class="hint">Remove it and its logged sets?</span><button class="btn small danger" data-act="wo-rm" data-k="${k}">${ic("trash")}Remove</button><button class="btn small ghost" data-act="wo-rm-no">Keep</button>` : `<button class="btn small ghost" data-act="wo-swap" data-k="${k}">${ic("swap")}Swap</button>${nEx > 1 ? `<button class="btn small ghost" data-act="ord" data-src="wo" data-k="${k}">${ic("move")}Move</button>` : ""}<button class="btn small ghost danger" data-act="wo-rm" data-k="${k}">${ic("trash")}Remove</button>`}</div></div>`;
+    <div class="ex-actions">${state.confirmRm === k ? `<span class="hint">Remove it and its logged sets?</span><button class="btn small danger" data-act="wo-rm" data-k="${k}">${ic("trash")}Remove</button><button class="btn small ghost" data-act="wo-rm-no">Keep</button>` : `<button class="btn small ghost" data-act="wo-swap" data-k="${k}">${ic("swap")}${late ? "Change" : "Swap"}</button>${nEx > 1 ? `<button class="btn small ghost" data-act="ord" data-src="wo" data-k="${k}">${ic("move")}Move</button>` : ""}<button class="btn small ghost danger" data-act="wo-rm" data-k="${k}">${ic("trash")}Remove</button>`}</div></div>`;
   }
   h += `</section><button class="btn block" data-act="wo-add">${ic("plus")}Add an exercise</button>
-  <div class="row" style="justify-content:center">${state.confirmDiscard ? `<span class="hint">Delete this workout and everything in it?</span><button class="btn small danger" data-act="discard-yes">${ic("trash")}Delete it</button><button class="btn small ghost" data-act="discard-no">Keep</button>` : `<button class="btn ghost small danger" data-act="discard">${ic("trash")}Discard workout</button>`}</div>
-  ${pd ? "" : `<div class="actionbar"><div class="wrap"><button class="btn primary" data-act="finish">${ic("flag")}Finish workout</button></div></div>`}`;
+  ${late ? "" : `<div class="row" style="justify-content:center">${state.confirmDiscard ? `<span class="hint">Delete this workout and everything in it?</span><button class="btn small danger" data-act="discard-yes">${ic("trash")}Delete it</button><button class="btn small ghost" data-act="discard-no">Keep</button>` : `<button class="btn ghost small danger" data-act="discard">${ic("trash")}Discard workout</button>`}</div>`}
+  ${pd ? "" : `<div class="actionbar"><div class="wrap">${late ? `<button class="btn primary" data-act="edit-done">${ic("check")}Done</button>` : `<button class="btn primary" data-act="finish">${ic("flag")}Finish workout</button>`}</div></div>`}`;
   return h;
 }
 // Sets with reps (or minutes) filled in but never checked off.
@@ -659,7 +670,7 @@ const unitName = u => u === "sec" ? "Seconds" : u === "min" ? "Minutes" : "Reps"
 function padCtx(pd) {
   if (!pd) return null;
   if (pd.kind === "bw") return { steps: PAD_STEPS["bw" + pd.u], dec: true };
-  const w = Store.workouts[pd.w], e = w && !w.finishedAt && w.ex && w.ex[pd.k], ex = e && !e.removed && EXM[e.id], st = ex && ((e.log && e.log[pd.a]) || [])[pd.i];
+  const w = Store.workouts[pd.w], e = editable(w) && w.ex && w.ex[pd.k], ex = e && !e.removed && EXM[e.id], st = ex && ((e.log && e.log[pd.a]) || [])[pd.i];
   if (!st) return null;
   const t = target(ex, pd.a), c = { w, e, ex, st, t };
   if (pd.f === "r") { const u = unitOf(t); return { ...c, steps: PAD_STEPS[u], dec: u === "min" }; }
@@ -780,7 +791,7 @@ function histItem(w, open) {
   let h = `<div class="h-item"><button class="h-sum" data-act="hist" data-id="${esc(w.id)}" aria-expanded="${open}"><span class="h-date"><b class="num">${d.getDate()}</b><span>${d.toLocaleDateString(undefined, { weekday: "short" })}</span></span><span><b style="font-family:var(--display);font-size:1.2rem;text-transform:uppercase">${esc(catTitle(w))}</b>${w.where === "home" ? ` <span class="pill">${mi("home")}Home</span>` : ""}<br><span class="meta num">${fmtDur(durOf(w))} · ${ath.map(a => { const c = calOf(w, a); return esc(nameOf(a)) + " " + (w.focus === "cardio" ? cardioMins(w, a) + " min" : volume(w, a).n + " sets") + (c ? ", " + fmtN(c) + " cal" : ""); }).join(" · ")}</span></span><span>${ath.map(a => `${av(a)}`).join(" ")}</span></button>`;
   if (open) {
     h += `<div class="h-body">` + exList(w).map(([, e]) => { const ex = EXM[e.id]; const rows = ath.map(a => { const s = workSets(e, a); return s.length ? `<div>${av(a)}<span class="num">${s.map(x => esc(fmtSet(ex, x))).join(", ")}</span></div>` : ""; }).join(""); return rows || e.note ? `<div class="h-ex"><b>${esc(ex.n)}</b>${rows}${e.note ? `<div><i>${esc(e.note)}</i></div>` : ""}</div>` : ""; }).join("") +
-      `<div class="row"><button class="btn small" data-act="repeat" data-id="${esc(w.id)}">${ic("repeat")}Repeat</button>${state.confirmDel === w.id ? `<button class="btn small danger" data-act="del-yes" data-id="${esc(w.id)}">${ic("trash")}Delete for good</button><button class="btn small ghost" data-act="del-no">Keep</button>` : `<button class="btn small ghost danger" data-act="del" data-id="${esc(w.id)}">${ic("trash")}Delete</button>`}</div></div>`;
+      `<div class="row"><button class="btn small" data-act="edit" data-id="${esc(w.id)}">${ic("edit")}Edit</button><button class="btn small" data-act="repeat" data-id="${esc(w.id)}">${ic("repeat")}Repeat</button>${state.confirmDel === w.id ? `<button class="btn small danger" data-act="del-yes" data-id="${esc(w.id)}">${ic("trash")}Delete for good</button><button class="btn small ghost" data-act="del-no">Keep</button>` : `<button class="btn small ghost danger" data-act="del" data-id="${esc(w.id)}">${ic("trash")}Delete</button>`}</div></div>`;
   }
   return h + `</div>`;
 }
@@ -1008,7 +1019,7 @@ function howTo(id) {
    rewriting each exercise's `o`. cur is the exercise whose Move button opened it. */
 function orderItems(ctx) {
   if (ctx.src === "plan") return state.plan ? state.plan.items.filter(id => EXM[id]).map(id => ({ key: id, id })) : [];
-  const w = Store.workouts[ctx.wid]; return w && !w.finishedAt ? exList(w).map(([k, e]) => ({ key: k, id: e.id })) : [];
+  const w = Store.workouts[ctx.wid]; return editable(w) ? exList(w).map(([k, e]) => ({ key: k, id: e.id })) : [];
 }
 function orderHtml(ctx) {
   const items = orderItems(ctx), n = items.length;
@@ -1607,10 +1618,12 @@ function startWorkout() {
   state.plan = null; savePlan(); keepAwake(true); go("workout");
 }
 // Check a set off (or back on). A working set starts the rest timer; the pad closes.
+// On a finished workout being edited there's no rest timer, and the set is timed at its finish.
 function doneSet(w, k, a, i) {
   const log = logOf(w, k, a), st = log[i]; if (!st) return;
-  st.d = !st.d; if (st.d) st.t = Date.now(); else delete st.t;
-  if (st.d) { const ex = EXM[w.ex[k].id]; if (st.r == null) { const prev = log.slice(0, i).reverse().find(s => s.r != null); st.r = prev ? prev.r : target(ex, a).lo; } if (log[i + 1] && log[i + 1].w == null && st.w != null) { log[i + 1].w = st.w; putU(log[i + 1], st.u); } if (!st.wu && !ex.cardio) startRest(S().rest); try { navigator.vibrate && navigator.vibrate(30); } catch (e) {} }
+  const late = !!w.finishedAt;
+  st.d = !st.d; if (st.d) st.t = late ? w.finishedAt : Date.now(); else delete st.t;
+  if (st.d) { const ex = EXM[w.ex[k].id]; if (st.r == null) { const prev = log.slice(0, i).reverse().find(s => s.r != null); st.r = prev ? prev.r : target(ex, a).lo; } if (log[i + 1] && log[i + 1].w == null && st.w != null) { log[i + 1].w = st.w; putU(log[i + 1], st.u); } if (!st.wu && !ex.cardio && !late) startRest(S().rest); try { navigator.vibrate && navigator.vibrate(30); } catch (e) {} }
   state.pad = null; setLog(w, k, a, log, 250); render();
 }
 
@@ -1714,7 +1727,7 @@ function parseJoin(v) { const m = String(v || "").match(/join=([A-Za-z0-9]{20,})
 
 document.addEventListener("click", ev => {
   const b = ev.target.closest("[data-act]"); if (!b) return;
-  const act = b.dataset.act, w = activeWorkout(), p = state.plan;
+  const act = b.dataset.act, w = curWo(), p = state.plan;
   switch (act) {
     case "close": closeSheet(); break;
     case "view": state.view = b.dataset.a; render(); break;
@@ -1790,7 +1803,9 @@ document.addEventListener("click", ev => {
     case "rm-set": { if (!w) break; const { k, a } = b.dataset, log = logOf(w, k, a); log.pop(); if (state.pad && state.pad.k === k) state.pad = null; setLog(w, k, a, log); render(); break; }
     case "plates": { if (!w) break; const { k, a } = b.dataset, log = (w.ex[k].log && w.ex[k].log[a]) || [], cur = log.find(s => !s.d) || log[log.length - 1]; platesSheet(cur && cur.w ? +cur.w : 0); break; }
     case "wo-add": if (!w) break; pickSheet("Add an exercise", null, id => { const o = Math.max(-1, ...Object.values(w.ex || {}).map(e => e.o || 0)) + 1, k = "e" + Date.now().toString(36); Store.patch(w.id, { ex: { [k]: newEntry(id, w.athletes, o, w.id) } }, 250); render(); setTimeout(() => { const el = document.getElementById("ex-" + k); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60); }, { cat: CAT_ORDER.includes(w.focus) ? w.focus : "", where: w.where }); break;
-    case "wo-swap": { if (!w) break; const k = b.dataset.k, cur = w.ex[k].id; pickSheet("Swap " + EXM[cur].n, alternatives(cur, exList(w).map(([, e]) => e.id), w.where).map(e => e.id), id => { const ent = newEntry(id, w.athletes, w.ex[k].o, w.id); if (state.pad && state.pad.k === k) state.pad = null; Store.patch(w.id, { ex: { [k]: { id, log: ent.log } } }, 250); render(); }, { note: hasLogged(w.ex[k]) ? "The sets already logged on this exercise will be cleared." : "", where: w.where }); break; }
+    case "wo-swap": { if (!w) break; const k = b.dataset.k, cur = w.ex[k].id;
+      if (w.finishedAt) { pickSheet("Change " + EXM[cur].n, null, id => { if (state.pad && state.pad.k === k) state.pad = null; Store.patch(w.id, { ex: { [k]: { id } } }, 250); render(); }, { cat: CAT_ORDER.includes(w.focus) ? w.focus : EXM[cur].cat, where: w.where, note: "Pick what it really was. The sets logged on it stay as they are." }); break; }
+      pickSheet("Swap " + EXM[cur].n, alternatives(cur, exList(w).map(([, e]) => e.id), w.where).map(e => e.id), id => { const ent = newEntry(id, w.athletes, w.ex[k].o, w.id); if (state.pad && state.pad.k === k) state.pad = null; Store.patch(w.id, { ex: { [k]: { id, log: ent.log } } }, 250); render(); }, { note: hasLogged(w.ex[k]) ? "The sets already logged on this exercise will be cleared." : "", where: w.where }); break; }
     case "wo-rm": { if (!w) break; const k = b.dataset.k;
       // Removing an exercise drops its logged sets too, so ask first when there are any.
       if (hasLogged(w.ex[k]) && state.confirmRm !== k) { state.confirmRm = k; render(); break; }
@@ -1821,6 +1836,8 @@ document.addEventListener("click", ev => {
     case "discard": state.confirmDiscard = true; render(); break;
     case "discard-no": state.confirmDiscard = false; render(); break;
     case "discard-yes": if (w) Store.remove(w.id); state.confirmDiscard = false; state.pad = null; state.rest = null; keepAwake(false); go("train"); break;
+    case "edit": { const x = Store.workouts[b.dataset.id]; if (!x || !x.finishedAt) break; state.editId = x.id; state.confirmDel = null; state.confirmRm = null; state.pad = null; go("edit"); break; }
+    case "edit-done": state.openHist = state.editId; state.pad = null; go("history"); break;
     case "hist": state.openHist = state.openHist === b.dataset.id ? null : b.dataset.id; state.confirmDel = null; render(); break;
     case "del": state.confirmDel = b.dataset.id; render(); break;
     case "del-no": state.confirmDel = null; render(); break;
@@ -1851,7 +1868,7 @@ document.addEventListener("input", ev => {
   const t = ev.target;
   if (t.id === "libQ") { state.libQ = t.value; refreshLib(); return; }
   if (t.id === "plW") { const v = numOrNull(t.value) || 0, pos = t.selectionStart; platesSheet(v); const n = $("#plW"); n.focus(); try { n.setSelectionRange(pos, pos); } catch (e) {} return; }
-  const w = activeWorkout(); if (!w) return;
+  const w = curWo(); if (!w) return;
   if (t.dataset.note) Store.patch(w.id, { ex: { [t.dataset.note]: { note: t.value.slice(0, 500) } } }, 900);
 });
 document.addEventListener("change", async ev => {
@@ -1882,7 +1899,7 @@ document.addEventListener("keydown", ev => {
   else if (ev.key === "Escape") padClose(); else if (ev.key === "Enter") { const go = $("#pad .pad-go .primary"); if (go) go.click(); } else return;
   ev.preventDefault();
 });
-window.addEventListener("hashchange", () => { const j = parseJoin(location.hash); if (j) { handleJoin(j, joinWho(location.hash)); return; } state.confirmDiscard = false; state.confirmRm = null; state.confirmFinish = false; state.pad = null;
+window.addEventListener("hashchange", () => { const j = parseJoin(location.hash); if (j) { handleJoin(j, joinWho(location.hash)); return; } if (route() !== "edit") state.editId = null; state.confirmDiscard = false; state.confirmRm = null; state.confirmFinish = false; state.pad = null;
   if (route() !== "plan" && state.plan) { state.plan = null; savePlan(); } /* leaving the plan screen any way (Back, tabs, swipe) drops the plan */ render(); window.scrollTo(0, 0); if (route() === "workout" && activeWorkout()) keepAwake(true);
   if (state.weighFor) { const a = state.weighFor; state.weighFor = null; if (route() === "progress") bwOpen(a); } });
 let rsT; window.addEventListener("resize", () => { clearTimeout(rsT); rsT = setTimeout(() => { if (route() === "progress") render(); }, 200); });
@@ -1897,29 +1914,51 @@ function handleJoin(hid, who) {
 }
 
 /* ================= iPhone fixed-bar fix =================
-   iOS 26 can leave fixed bars (tabs, Finish, the rest timer, sheets) drawn too low after the
-   keyboard closes, until something scrolls the page (WebKit bugs 297779 and 300523). Sets use the
-   number pad now, so the keyboard only opens for notes and search. After typing ends, nudge the
-   scroll; if the page and the visible screen still disagree, lift the bars by the gap (--vvgap). */
+   After the keyboard closes, iOS 26 can keep laying the page out as if the keyboard were still
+   up (WebKit bugs 297779 and 300523, Apple developer forums thread 800125). The fixed bars (tabs,
+   Finish, the rest timer, sheets) then float partway up the screen or sit too low, and the
+   visualViewport numbers can be stuck too, so they can't be trusted on their own. A screenshot on
+   2026-12-08 showed the tab bar stuck about where the top of the keyboard had been.
+   So: remember the tallest the page has been this session (the real screen), look at where the
+   tab bar actually is, and shift every bottom bar by the difference (--vvgap; below 0 moves them
+   down). When the page itself got shorter, first try to make WebKit measure again: nudge the
+   scroll and take #main out of the layout for a moment. Sets use the in-app number pad, so the
+   keyboard only opens for notes, search and settings. */
 const VV = window.visualViewport;
 const standalone = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
-let kbUsed = false, gapNow = 0, gapT;
-function typing() { const ae = document.activeElement; return !!ae && (/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) || ae.isContentEditable); }
-function vvGap() {
-  let g = 0;
-  if (VV && standalone && kbUsed && !typing() && Math.abs(VV.scale - 1) < .01) { g = Math.round(innerHeight - VV.height - VV.offsetTop); if (Math.abs(g) < 3 || Math.abs(g) > 480) g = 0; }
-  if (g !== gapNow) { gapNow = g; document.documentElement.style.setProperty("--vvgap", g + "px"); }
+let gapNow = 0, gapT, fullH = 0, healAt = 0, healN = 0;
+// An iframe (the Spotify player) can have the keyboard up too.
+function typing() { const ae = document.activeElement; return !!ae && (/^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(ae.tagName) || ae.isContentEditable); }
+function setGap(g) { if (g !== gapNow) { gapNow = g; document.documentElement.style.setProperty("--vvgap", g + "px"); } }
+// Installed to the Home Screen, upright, full width and not zoomed: the only case this handles.
+const barsOn = () => standalone && (!VV || Math.abs(VV.scale - 1) < .01) && Math.abs(innerWidth - screen.width) < 2 && innerHeight > innerWidth;
+function nudge() { const y = scrollY; scrollTo(0, y > 0 ? y - 1 : y + 1); requestAnimationFrame(() => scrollTo(0, y)); }
+function heal() { const m = $("#main"), y = scrollY; if (!m) return; m.style.display = "none"; void m.offsetHeight; m.style.display = ""; scrollTo(0, y); }
+function barFix() {
+  if (!barsOn() || typing()) return setGap(0);
+  if (innerHeight > fullH) fullH = Math.min(innerHeight, screen.height);
+  // Two tries per spell of being stuck, so scrolling a stuck page doesn't keep redoing the layout.
+  if (innerHeight >= fullH - 40) healN = 0;
+  else if (healN < 2 && Date.now() - healAt > 2000) { healN++; healAt = Date.now(); heal(); nudge(); setTimeout(barFix, 80); return; }
+  // Where the tab bar's bottom edge would be on screen with no shift, and how far that is from the bottom.
+  const t = $(".tabs"), r = t && t.getBoundingClientRect();
+  const natural = (r && r.height ? r.bottom + gapNow : innerHeight) - (VV ? VV.offsetTop : 0);
+  let g = Math.round(natural - fullH);
+  if (Math.abs(g) < 3 || Math.abs(g) > 480) g = 0;
+  setGap(g);
 }
-const vvSoon = () => { clearTimeout(gapT); gapT = setTimeout(vvGap, 120); };
-function nudge() { if (!kbUsed || typing()) return; const y = scrollY; scrollTo(0, y > 0 ? y - 1 : y + 1); requestAnimationFrame(() => { scrollTo(0, y); vvGap(); }); }
-document.addEventListener("focusin", e => { if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) kbUsed = true; });
-document.addEventListener("focusout", () => setTimeout(() => { nudge(); setTimeout(nudge, 500); }, 150));
-if (VV) { VV.addEventListener("resize", vvSoon); VV.addEventListener("scroll", vvSoon); }
-window.addEventListener("scroll", vvSoon, { passive: true });
-document.addEventListener("visibilitychange", vvSoon);
+const barSoon = () => { clearTimeout(gapT); gapT = setTimeout(barFix, 120); };
+document.addEventListener("focusin", () => { if (typing()) setGap(0); });
+document.addEventListener("focusout", () => setTimeout(() => { if (typing()) return; nudge(); barSoon(); setTimeout(() => { if (!typing()) { nudge(); barSoon(); } }, 500); }, 150));
+if (VV) { VV.addEventListener("resize", barSoon); VV.addEventListener("scroll", barSoon); }
+window.addEventListener("resize", barSoon);
+window.addEventListener("scroll", barSoon, { passive: true });
+window.addEventListener("pageshow", barSoon);
+document.addEventListener("visibilitychange", barSoon);
 
 /* ================= Boot ================= */
 render();
+barSoon(); // learn the full screen height while the page is fresh
 Store.init().then(() => {
   const j = parseJoin(location.hash);
   if (j) handleJoin(j, joinWho(location.hash));
