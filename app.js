@@ -7,7 +7,9 @@ const IC = {
   info:'<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
   swap:'<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
   trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
-  up:'<path d="M12 19V5M6 11l6-6 6 6"/>',
+  up:'<path d="M12 19V5M6 11l6-6 6 6"/>', down:'<path d="M12 5v14M6 13l6 6 6-6"/>',
+  move:'<path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/>', grip:'<path d="M5 8h14M5 12h14M5 16h14"/>',
+  core:'<path d="M7.5 4h9l-.8 16H8.3z"/><path d="M12 4v16M7.8 9.4h8.4M8 14.6h8"/>',
   shuffle:'<path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
   plus:'<path d="M12 5v14M5 12h14"/>', minus:'<path d="M5 12h14"/>',
   disc:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
@@ -68,9 +70,12 @@ const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${IC[n] |
 const mi = n => `<svg class="mi" viewBox="0 0 24 24" aria-hidden="true">${IC[n] || ""}</svg>`;
 const eqPill = eq => `<span class="pill">${mi(eq)}${EQ[eq]}</span>`;
 // Equipment and focus pills for an exercise; full-body days also name the muscle group.
-const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + `<span class="pill">${esc(CATS[ex.cat].opts[ex.opt])}</span>`;
+// Muscles an exercise works, from its "Chest, triceps, front delts" text; the first is the main one.
+const muscles = ex => String(ex.m || "").split(",").map(s => s.trim()).filter(Boolean).map(s => s[0].toUpperCase() + s.slice(1));
+const muPills = ex => muscles(ex).map((m, i) => `<span class="pill mu${i ? "" : " main"}">${esc(m)}</span>`).join("");
+const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + muPills(ex);
 
-const APP_VERSION = 26; // keep in step with CACHE in sw.js
+const APP_VERSION = 27; // keep in step with CACHE in sw.js
 // The Food tab (food log, barcode scanning, plate photos) is switched off for now; the user asked on
 // 2026-12-07. Set this to true to bring it back. Food already logged stays in Firestore and in backups.
 const FOOD_ON = false;
@@ -574,7 +579,7 @@ function vPlan() {
     const ex = EXM[id]; if (!ex) return "";
     return `<div class="ex"><div class="ex-h"><div class="grow"><button class="ex-name" data-act="howto" data-id="${id}">${esc(ex.n)}</button><div class="ex-tags">${exTags(ex, p.cat === "full")}</div></div>${miniRings(p.athletes, id)}</div>
     <div class="last">${p.athletes.map(a => { const s = suggest(a, ex); return `<div>${av(a)}<span><b>${esc(nameOf(a))}</b> ${esc(s.tgt)}${s.last ? ` · last ${esc(s.last)}` : ""}<br><span class="tip">${esc(s.tip)}</span></span></div>`; }).join("")}</div>
-    <div class="ex-actions"><button class="btn small" data-act="howto" data-id="${id}">${ic("info")}How to</button><button class="btn small" data-act="p-swap" data-i="${i}">${ic("swap")}Swap</button><button class="btn small ghost" data-act="p-up" data-i="${i}" ${i === 0 ? "disabled" : ""} aria-label="Move up">${ic("up")}</button><button class="btn small ghost danger" data-act="p-rm" data-i="${i}" aria-label="Remove">${ic("trash")}</button></div></div>`;
+    <div class="ex-actions"><button class="btn small" data-act="howto" data-id="${id}">${ic("info")}How to</button><button class="btn small" data-act="p-swap" data-i="${i}">${ic("swap")}Swap</button>${p.items.length > 1 ? `<button class="btn small ghost" data-act="ord" data-src="plan" data-i="${i}">${ic("move")}Move</button>` : ""}<button class="btn small ghost danger" data-act="p-rm" data-i="${i}" aria-label="Remove">${ic("trash")}</button></div></div>`;
   }).join("") + `<button class="btn block" data-act="p-add">${ic("plus")}Add an exercise</button></section>`;
   h += `<div class="actionbar"><div class="wrap"><button class="btn" data-act="p-shuffle" aria-label="Shuffle exercises">${ic("shuffle")}</button><button class="btn primary" data-act="start" ${p.items.length && p.athletes.length ? "" : "disabled"}>${ic("play")}Start workout</button></div></div>`;
   return h;
@@ -604,6 +609,7 @@ function vWorkout() {
   ${paused ? `<div class="paused-note">${ic("pause")}<span><b>Workout paused.</b> The clock is stopped. Tap Resume when you're back.</span></div>` : ""}${warmCard(w)}</section>
   <div class="who-tog${ath.length > 1 ? "" : " solo"}" role="group" aria-label="Whose sets to log">${ath.map(a => { const v = volume(w, a), l = lastSet(w, a); return `<button data-act="log-who" data-a="${a}" aria-pressed="${a === cur}">${av(a, 34)}<span><b>${esc(nameOf(a))}</b><span class="num">${w.focus === "cardio" ? `${cardioMins(w, a)} min logged` : `${v.n} set${v.n === 1 ? "" : "s"} · ${fmtK(v.v)} lb`}</span>${l ? `<span class="last-set num">${esc(l.ex.n)} ${esc(fmtSet(l.ex, l.s))}</span>` : ""}</span></button>`; }).join("")}</div>
   ${ath.length > 1 ? `<p class="meta log-for">Logging for <b>${esc(nameOf(cur))}</b>${cur !== me() ? " (from your phone)" : ""}. Tap the other name to log theirs. Sets show up on both phones.</p>` : ""}<section>`;
+  const nEx = exList(w).length;
   for (const [k, e] of exList(w)) {
     const ex = EXM[e.id];
     h += `<div class="ex" id="ex-${k}"><div class="ex-h"><div class="grow"><button class="ex-name" data-act="howto" data-id="${ex.id}">${esc(ex.n)}</button><div class="ex-tags">${exTags(ex, w.focus === "full")}</div></div><button class="icon-btn" data-act="howto" data-id="${ex.id}" aria-label="How to do ${esc(ex.n)}">${ic("info")}</button></div>`;
@@ -623,7 +629,7 @@ function vWorkout() {
       <div class="set-tools"><button class="btn small" data-act="add-set" data-k="${k}" data-a="${a}">${ic("plus")}Set</button>${log.length ? `<button class="btn small ghost" data-act="rm-set" data-k="${k}" data-a="${a}">${ic("minus")}Last set</button>` : ""}${ex.eq === "barbell" ? `<button class="btn small ghost" data-act="plates" data-k="${k}" data-a="${a}">${ic("disc")}Plates</button>` : ""}</div>`;
     }
     h += `<textarea class="note-in" id="note-${k}" data-note="${k}" rows="1" placeholder="Notes: seat height, grip, how it felt">${esc(e.note || "")}</textarea>
-    <div class="ex-actions">${state.confirmRm === k ? `<span class="hint">Remove it and its logged sets?</span><button class="btn small danger" data-act="wo-rm" data-k="${k}">${ic("trash")}Remove</button><button class="btn small ghost" data-act="wo-rm-no">Keep</button>` : `<button class="btn small ghost" data-act="wo-swap" data-k="${k}">${ic("swap")}Swap</button><button class="btn small ghost danger" data-act="wo-rm" data-k="${k}">${ic("trash")}Remove</button>`}</div></div>`;
+    <div class="ex-actions">${state.confirmRm === k ? `<span class="hint">Remove it and its logged sets?</span><button class="btn small danger" data-act="wo-rm" data-k="${k}">${ic("trash")}Remove</button><button class="btn small ghost" data-act="wo-rm-no">Keep</button>` : `<button class="btn small ghost" data-act="wo-swap" data-k="${k}">${ic("swap")}Swap</button>${nEx > 1 ? `<button class="btn small ghost" data-act="ord" data-src="wo" data-k="${k}">${ic("move")}Move</button>` : ""}<button class="btn small ghost danger" data-act="wo-rm" data-k="${k}">${ic("trash")}Remove</button>`}</div></div>`;
   }
   h += `</section><button class="btn block" data-act="wo-add">${ic("plus")}Add an exercise</button>
   <div class="row" style="justify-content:center">${state.confirmDiscard ? `<span class="hint">Delete this workout and everything in it?</span><button class="btn small danger" data-act="discard-yes">${ic("trash")}Delete it</button><button class="btn small ghost" data-act="discard-no">Keep</button>` : `<button class="btn ghost small danger" data-act="discard">${ic("trash")}Discard workout</button>`}</div>
@@ -719,7 +725,8 @@ function milestoneStats(a) {
   st.bestRotation = 0; st.bestRotationAll = 0; ws.forEach(w => { const set = new Set(ws.filter(x => x.startedAt <= w.startedAt && x.startedAt > w.startedAt - 7 * DAY).map(x => x.focus)); st.bestRotation = Math.max(st.bestRotation, [...set].filter(c => LIFT_CATS.includes(c)).length); st.bestRotationAll = Math.max(st.bestRotationAll, [...set].filter(c => CAT_ORDER.includes(c)).length); });
   st.cardioW = ws.filter(w => w.focus === "cardio").length;
   st.cardioMin = ws.reduce((m, w) => m + exList(w).reduce((n, [, e]) => n + (EXM[e.id].cardio ? workSets(e, a).reduce((x, s) => x + (+s.r || 0), 0) : 0), 0), 0);
-  st.catComplete = CAT_ORDER.some(c => Object.keys(CATS[c].opts).every(o => optState(a, c, o) === "g")) ? 1 : 0;
+  // Core has a single focus area, which would make this one too easy.
+  st.catComplete = CAT_ORDER.filter(c => c !== "core").some(c => Object.keys(CATS[c].opts).every(o => optState(a, c, o) === "g")) ? 1 : 0;
   return st;
 }
 function vBadges() {
@@ -966,7 +973,7 @@ function groupedRows(list, where) {
   const order = GROUP_ORDER.filter(g => !off(g)).concat(GROUP_ORDER.filter(off));
   return order.map(g => { const xs = list.filter(e => eqGroup(e.eq) === g); return xs.length ? `<div class="lib-g">${mi(EQ_GROUPS[g].eq[0])}${esc(EQ_GROUPS[g].n)}${off(g) ? `<span class="meta">Not first at the gym</span>` : ""}</div><div class="lib">${libRows(xs, true)}</div>` : ""; }).join("") || `<div class="notice">Nothing else to swap in.</div>`;
 }
-function libRows(list, pick) { return list.length ? list.map(e => { const b = badge(state.view, e.id); return `<button data-act="${pick ? "pick" : "howto"}" data-id="${e.id}"><span style="display:flex;gap:10px;align-items:center;min-width:0">${ringSvg(b, 26, 3.5, STATE_N[b.s])}<span style="min-width:0"><b>${esc(e.n)}</b><br><span class="meta">${esc(CATS[e.cat].n)} · ${esc(CATS[e.cat].opts[e.opt])}</span></span></span>${eqPill(e.eq)}</button>`; }).join("") : `<div class="notice">No exercises match. Try a muscle or equipment name.</div>`; }
+function libRows(list, pick) { return list.length ? list.map(e => { const b = badge(state.view, e.id); return `<button data-act="${pick ? "pick" : "howto"}" data-id="${e.id}"><span style="display:flex;gap:10px;align-items:center;min-width:0">${ringSvg(b, 26, 3.5, STATE_N[b.s])}<span style="min-width:0"><b>${esc(e.n)}</b><span class="mu-row">${muPills(e)}</span></span></span>${eqPill(e.eq)}</button>`; }).join("") : `<div class="notice">No exercises match. Try a muscle or equipment name.</div>`; }
 function vLibrary(pick, catOnly) {
   return `<section>${pick ? "" : `${pageTitle("moves", "list", "Moves", `<span class="hint num">${EX.length} exercises</span>`)}<p class="meta" style="margin:0">Tap any exercise for how-to steps.</p>`}
   <input class="search" id="libQ" type="search" placeholder="Search: squat, cable, glutes…" value="${esc(state.libQ)}" aria-label="Search exercises" autocomplete="off">
@@ -988,7 +995,7 @@ function howTo(id) {
   const yt = "https://www.youtube.com/results?search_query=" + encodeURIComponent(e.n + " proper form");
   openSheet(`<div class="sheet-top"><div><div class="eyebrow">${esc(CATS[e.cat].n)} · ${esc(CATS[e.cat].opts[e.opt])}</div><h1 style="font-size:1.9rem">${esc(e.n)}</h1></div>${closeBtn}</div>
   <div class="row" style="gap:6px">${eqPill(e.eq)}<span class="pill">${e.t === "c" ? "Compound" : "Isolation"}</span>${e.time ? `<span class="pill">${mi("timer")}Timed</span>` : ""}</div>
-  <div class="meta"><b>Works:</b> ${esc(e.m)}</div>
+  <div class="works"><span class="label">Works</span><span class="mu-row">${muPills(e)}</span></div>
   <div class="meta where">${mi("pin")}<span><b>Where:</b> ${esc(WHERE[e.eq])}</span></div>
   <div><h3 style="margin-bottom:8px">${ic("list")}Steps</h3><ol class="steps">${e.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol></div>
   <div><h3 style="margin-bottom:6px">${ic("cue")}Cues</h3><ul class="cues">${e.cues.map(s => `<li>${esc(s)}</li>`).join("")}</ul></div>
@@ -996,6 +1003,54 @@ function howTo(id) {
   <a class="btn" href="${yt}" target="_blank" rel="noopener">${ic("video")}Watch form videos</a>
   <div><h3 style="margin-bottom:8px">${ic("swap")}Similar moves</h3><div class="lib">${libRows(alternatives(id).slice(0, 4), false)}</div></div>`);
 }
+/* --- Exercise order: drag a row by its handle, or use the arrows. ---
+   src "plan" reorders the plan being built (state.plan.items); src "wo" an open workout, by
+   rewriting each exercise's `o`. cur is the exercise whose Move button opened it. */
+function orderItems(ctx) {
+  if (ctx.src === "plan") return state.plan ? state.plan.items.filter(id => EXM[id]).map(id => ({ key: id, id })) : [];
+  const w = Store.workouts[ctx.wid]; return w && !w.finishedAt ? exList(w).map(([k, e]) => ({ key: k, id: e.id })) : [];
+}
+function orderHtml(ctx) {
+  const items = orderItems(ctx), n = items.length;
+  return `<div class="sheet-top"><div><div class="eyebrow">${ctx.src === "plan" ? "Today's moves" : "This workout"}</div><h2>${ic("move")}Exercise order</h2></div>${closeBtn}</div>
+  <p class="meta" style="margin:0">Drag the ${mi("grip")} handle to move an exercise, or use the arrows.</p>
+  <ol class="ord">${items.map((x, i) => { const e = EXM[x.id]; return `<li class="ord-row${x.key === ctx.cur ? " cur" : ""}"><span class="ord-n num">${i + 1}</span><span class="ord-t"><b>${esc(e.n)}</b><span>${esc(muscles(e).join(" · "))}</span></span><button class="icon-btn" data-act="ord-mv" data-i="${i}" data-d="-1" aria-label="Move ${esc(e.n)} up"${i ? "" : " disabled"}>${ic("up")}</button><button class="icon-btn" data-act="ord-mv" data-i="${i}" data-d="1" aria-label="Move ${esc(e.n)} down"${i < n - 1 ? "" : " disabled"}>${ic("down")}</button><span class="ord-h" aria-hidden="true">${ic("grip")}</span></li>`; }).join("")}</ol>
+  <button class="btn primary block" data-act="close">${ic("check")}Done</button>`;
+}
+function orderSheet(ctx) { ctx.kind = "order"; openSheet(orderHtml(ctx), ctx); }
+function orderDraw() { const ctx = sheetCtx; if (!ctx || ctx.kind !== "order") return; const pan = $(".sheet-panel"), st = pan.scrollTop; $("#sheetIn").innerHTML = orderHtml(ctx); pan.scrollTop = st; }
+function orderMove(ctx, from, to) {
+  const items = orderItems(ctx), n = items.length; if (from === to || from < 0 || to < 0 || from >= n || to >= n) return;
+  items.splice(to, 0, items.splice(from, 1)[0]);
+  if (ctx.src === "plan") { state.plan.items = items.map(x => x.id); savePlan(); }
+  else { const ex = {}; items.forEach((x, i) => { ex[x.key] = { o: i }; }); Store.patch(ctx.wid, { ex }, 250); }
+  render(); orderDraw();
+}
+// The drag: the row follows the finger and the rows it passes slide out of the way. Positions are
+// measured once at the start, which is fine for a short list in a sheet that doesn't scroll mid-drag.
+let ordDrag = null;
+document.addEventListener("pointerdown", ev => {
+  const hd = ev.target.closest && ev.target.closest(".ord-h"); if (!hd || !sheetCtx || sheetCtx.kind !== "order") return;
+  const row = hd.closest(".ord-row"), rows = [...row.parentElement.children], from = rows.indexOf(row), rects = rows.map(r => r.getBoundingClientRect());
+  ev.preventDefault(); try { hd.setPointerCapture(ev.pointerId); } catch (e) {}
+  const gap = rows.length > 1 ? rects[1].top - rects[0].bottom : 0;
+  ordDrag = { id: ev.pointerId, row, rows, rects, from, to: from, y0: ev.clientY, step: rects[from].height + gap };
+  row.classList.add("drag");
+});
+document.addEventListener("pointermove", ev => {
+  const d = ordDrag; if (!d || ev.pointerId !== d.id) return;
+  const lo = d.rects[0].top - d.rects[d.from].top, hi = d.rects[d.rects.length - 1].top - d.rects[d.from].top;
+  const dy = Math.max(lo - 12, Math.min(hi + 12, ev.clientY - d.y0)), mid = (d.rects[d.from].top + d.rects[d.from].bottom) / 2 + dy;
+  d.to = d.rects.reduce((n, r, j) => n + (j !== d.from && (r.top + r.bottom) / 2 < mid ? 1 : 0), 0);
+  d.row.style.transform = `translateY(${dy}px)`;
+  d.rows.forEach((r, j) => { if (j !== d.from) r.style.transform = d.from < j && j <= d.to ? `translateY(${-d.step}px)` : d.to <= j && j < d.from ? `translateY(${d.step}px)` : ""; });
+});
+function ordDrop(ev) {
+  const d = ordDrag; if (!d || ev.pointerId !== d.id) return; ordDrag = null;
+  d.rows.forEach(r => { r.style.transform = ""; }); d.row.classList.remove("drag");
+  if (ev.type === "pointerup" && d.to !== d.from && sheetCtx && sheetCtx.kind === "order") orderMove(sheetCtx, d.from, d.to);
+}
+document.addEventListener("pointerup", ordDrop); document.addEventListener("pointercancel", ordDrop);
 function badgeSheet(id) {
   const e = EXM[id];
   const rows = ["a", "b"].map(a => { const b = badge(a, id); let txt;
@@ -1675,7 +1730,8 @@ document.addEventListener("click", ev => {
     case "p-who": { const a = b.dataset.a; p.athletes = p.athletes.includes(a) ? p.athletes.filter(x => x !== a) : [...p.athletes, a].sort(); lsSet("spotme.prefs." + p.cat, { opts: p.opts, eqs: p.eqs, n: p.n, athletes: p.athletes }); savePlan(); render(); break; }
     case "p-shuffle": p.salt = (p.salt || 0) + 1; p.force = []; rebuildPlan(); break;
     case "p-rm": p.items.splice(+b.dataset.i, 1); savePlan(); render(); break;
-    case "p-up": { const i = +b.dataset.i; if (i > 0) { [p.items[i - 1], p.items[i]] = [p.items[i], p.items[i - 1]]; savePlan(); render(); } break; }
+    case "ord": if (b.dataset.src === "plan") { if (p) orderSheet({ src: "plan", cur: p.items[+b.dataset.i] }); } else if (w) orderSheet({ src: "wo", wid: w.id, cur: b.dataset.k }); break;
+    case "ord-mv": { const c = sheetCtx; if (c && c.kind === "order") orderMove(c, +b.dataset.i, +b.dataset.i + +b.dataset.d); break; }
     case "p-swap": { const i = +b.dataset.i, cur = p.items[i]; pickSheet("Swap " + EXM[cur].n, alternatives(cur, p.items, p.where).map(e => e.id), id => { p.items[i] = id; savePlan(); render(); }, { where: p.where }); break; }
     case "p-add": pickSheet("Add an exercise", null, id => { if (!p.items.includes(id)) p.items.push(id); savePlan(); render(); }, { cat: CAT_ORDER.includes(p.cat) ? p.cat : "", where: p.where }); break;
     case "start": startWorkout(); break;

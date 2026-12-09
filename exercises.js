@@ -1,16 +1,18 @@
 // Exercise library. cat = workout category, opt = sub-option within it.
 export const CATS = {
   back:      { n: "Back",      opts: { width: "Width", thick: "Thickness", lower: "Lower back", traps: "Traps" } },
-  legs:      { n: "Legs",      opts: { quads: "Quads", hams: "Hamstrings", glutes: "Glutes", calves: "Calves" } },
+  legs:      { n: "Legs",      opts: { quads: "Quads", hams: "Hamstrings", glutes: "Glutes & hips", calves: "Calves" } },
   arms:      { n: "Arms",      opts: { biceps: "Biceps", triceps: "Triceps", forearms: "Forearms" } },
   chest:     { n: "Chest",     opts: { upper: "Upper", mid: "Middle", lower: "Lower", fly: "Flys" } },
   shoulders: { n: "Shoulders", opts: { front: "Front", side: "Side", rear: "Rear" } },
+  // Core has no workout card of its own: its moves get added to any workout.
+  core:      { n: "Core",      opts: { abs: "Abs" } },
   cardio:    { n: "Cardio",    opts: { steady: "Steady", hiit: "Intervals", climb: "Climb" } },
   // Full body has no exercises of its own: its "focus areas" are the five lifting groups,
   // and a plan takes one move from each in turn.
   full:      { n: "Full body", opts: { legs: "Legs", back: "Back", chest: "Chest", shoulders: "Shoulders", arms: "Arms" } },
 };
-export const CAT_ORDER = ["back", "legs", "arms", "chest", "shoulders", "cardio"];
+export const CAT_ORDER = ["back", "legs", "arms", "chest", "shoulders", "core", "cardio"];
 export const LIFT_CATS = ["back", "legs", "arms", "chest", "shoulders"];
 // Workout cards on the Train page (CAT_ORDER stays the list of real exercise groups).
 export const PLAN_ORDER = [...LIFT_CATS, "full", "cardio"];
@@ -33,7 +35,9 @@ export const HOME = new Set([
   // Arms
   "bb-curl", "db-curl", "incline-curl", "cable-curl", "conc-curl", "pushdown", "bar-pushdown", "oh-ext", "skull", "cgbp", "db-kickback", "hammer", "rope-hammer", "reverse-curl", "wrist-curl", "wrist-roller",
   // Legs
-  "squat", "goblet", "split-squat", "lunge", "leg-ext", "lying-curl", "rdl", "db-rdl", "pull-through", "hip-thrust", "kickback", "step-up", "sumo", "db-calf", "bb-calf",
+  "squat", "goblet", "split-squat", "lunge", "leg-ext", "sl-leg-ext", "lying-curl", "rdl", "db-rdl", "pull-through", "hip-thrust", "kickback", "step-up", "sumo", "db-calf", "bb-calf",
+  // Core (rope on the cable pulley, knee raises on the pull-up bar)
+  "cable-crunch", "hang-knee-raise", "plank",
   // Cardio (the bike is the road bike on the trainer)
   "bike", "bike-sprints", "outdoor-run", "jump-rope", "burpees", "mtn-climbers", "step-climb",
 ]);
@@ -293,6 +297,9 @@ X("lunge","Walking Lunge","legs","quads","dumbbell","c","Quads, glutes",
 X("leg-ext","Leg Extension","legs","quads","machine","i","Quads",
 ["Set the back pad so your knees line up with the pivot.","Ankle pad just above your feet.","Extend your legs until straight.","Squeeze, then lower slowly."],
 ["Hold the handles","Toes up"],"Kicking the weight up fast.");
+X("sl-leg-ext","Single-Leg Extension","legs","quads","machine","i","Quads",
+["Set up the leg extension (stack or plate-loaded) as usual, knee lined up with the pivot.","Hook one ankle under the pad; let the other leg hang or rest behind it.","Extend the working leg until straight and squeeze.","Lower slowly. Do all your reps, then switch legs."],
+["Log the weight one leg moved","Start with your weaker leg"],"Kicking the weight up, or twisting your hips to help.");
 X("rdl","Romanian Deadlift","legs","hams","barbell","c","Hamstrings, glutes, lower back",
 ["Stand tall holding a barbell at your thighs, feet hip width.","Soften your knees slightly and lock that angle.","Push your hips back and slide the bar down your legs.","Stop at a strong hamstring stretch, usually just below the knee.","Drive your hips forward to stand back up."],
 ["Back stays flat","It's a hinge, not a squat"],"Rounding the back to reach lower.");
@@ -320,6 +327,9 @@ X("kickback","Cable Glute Kickback","legs","glutes","cable","i","Glutes",
 X("abductor","Hip Abduction Machine","legs","glutes","machine","i","Glutes (side)",
 ["Sit with the pads on the outside of your knees.","Set the start width for a gentle stretch.","Push your knees out as wide as you can.","Hold, return slowly."],
 ["Lean forward slightly for more glute","Control the return"],"Letting the pads slam together.");
+X("adductor","Hip Adduction Machine","legs","glutes","machine","i","Adductors (inner thighs)",
+["Sit with the pads on the inside of your knees.","Set the start width for a gentle stretch in your inner thighs.","Squeeze your knees together until the pads meet.","Pause, then let your legs open slowly."],
+["Back against the pad","Slow on the way out"],"Starting too wide, or letting the weight snap your legs open.");
 X("step-up","Dumbbell Step-up","legs","glutes","dumbbell","c","Glutes, quads",
 ["Face a sturdy bench or box at about knee height, dumbbells at your sides.","Place one whole foot on the box.","Drive through that heel to stand on top.","Lower slowly with the same leg. Switch sides."],
 ["Don't push off the back foot","Taller box = more glutes"],"Bouncing off the floor leg.");
@@ -341,6 +351,20 @@ X("db-calf","Single-Leg Dumbbell Calf Raise","legs","calves","dumbbell","i","Cal
 X("bb-calf","Barbell Calf Raise","legs","calves","barbell","i","Calves",
 ["Set up in the rack like a squat with the safety arms at shoulder height, balls of your feet on a plate.","Unrack the bar and stand tall.","Lower your heels for a stretch.","Rise onto your toes as high as you can and pause."],
 ["Go slow, the balance is tricky","Straight legs"],"Bouncing fast with the bar on your back.");
+
+/* ============ CORE ============ */
+X("ab-machine","Ab Crunch Machine","core","abs","machine","i","Abs",
+["Set the seat so the handles or chest pad sit at your upper chest.","Hold the handles; hook your feet under the rollers if there are any.","Curl your ribs down toward your hips, breathing out.","Squeeze at the bottom, then come back up slowly."],
+["Crunch with your abs, not your arms","Exhale hard on the way down"],"Yanking with your arms or hips instead of curling your spine.");
+X("cable-crunch","Kneeling Cable Crunch","core","abs","cable","i","Abs",
+["Attach a rope to a high pulley and kneel facing it.","Hold the rope ends beside your head.","Curl your ribs down toward your hips, keeping your hips still.","Pause, then rise slowly until your abs stretch."],
+["Hips stay high","Round your back, don't bow at the hips"],"Sitting back onto your heels so your hips do the work.");
+X("hang-knee-raise","Hanging Knee Raise","core","abs","bodyweight","i","Lower abs, hip flexors",
+["Hang from a pull-up bar with straight arms.","Brace and tip your pelvis back a little.","Pull your knees up to your chest, curling your hips at the top.","Lower slowly without swinging."],
+["Curl the hips, don't just lift the knees","Kill the swing before the next rep"],"Swinging to get your legs up.",{bw:1});
+X("plank","Plank","core","abs","bodyweight","i","Abs, obliques, shoulders",
+["Forearms on the floor, elbows under your shoulders.","Step your feet back so you're straight from head to heels.","Squeeze your glutes and brace your abs.","Hold and keep breathing until your form slips."],
+["Log seconds in the reps field","Straight line, head to heels"],"Letting your hips sag or pike up.",{bw:1,time:1});
 
 /* ============ CARDIO ============ */
 // Cardio is logged as minutes (r) with an optional level/speed (w). lo/hi = target minutes.
