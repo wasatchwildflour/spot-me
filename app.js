@@ -1,4 +1,4 @@
-import { CATS, CAT_ORDER, PLAN_ORDER, LIFT_CATS, fullKey, EQ, EQ_GROUPS, HOME, WHERE, EX, EXM } from "./exercises.js";
+import { CATS, CAT_ORDER, PLAN_ORDER, LIFT_CATS, SKIPS, ROUTINES, fullKey, EQ, EQ_GROUPS, HOME, WHERE, EX, EXM } from "./exercises.js";
 import { firebaseConfig } from "./config.js";
 import { catIcon } from "./cat-icons.js";
 
@@ -75,7 +75,7 @@ const muscles = ex => String(ex.m || "").split(",").map(s => s.trim()).filter(Bo
 const muPills = ex => muscles(ex).map((m, i) => `<span class="pill mu${i ? "" : " main"}">${esc(m)}</span>`).join("");
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + muPills(ex);
 
-const APP_VERSION = 30; // keep in step with CACHE in sw.js
+const APP_VERSION = 31; // keep in step with CACHE in sw.js
 // The Food tab (food log, barcode scanning, plate photos) is switched off for now; the user asked on
 // 2026-12-07. Set this to true to bring it back. Food already logged stays in Firestore and in backups.
 const FOOD_ON = false;
@@ -414,6 +414,8 @@ function dayCal(a, day) {
   for (const w of sorted()) if (dstr(w.startedAt) === day && (w.athletes || []).includes(a)) { const c = calOf(w, a); if (c == null) return { cal: null, n: 1 }; if (c > 0) { cal += c; n++; } }
   return { cal, n };
 }
+const skips = (a, c) => (SKIPS[a] || []).includes(c);
+const exFor = a => EX.filter(e => !skips(a, e.cat));
 const catTitle = w => (CATS[w.focus] && CATS[w.focus].n) || w.title || "Workout";
 // The exercises a workout card covers: full body draws on all the lifting groups.
 const catEx = cat => cat === "full" ? EX.filter(e => LIFT_CATS.includes(e.cat)) : EX.filter(e => e.cat === cat);
@@ -438,6 +440,8 @@ const gymEqs = () => { const g = Array.isArray(S().gymEq) ? S().gymEq.filter(k =
 const eqGroup = eq => Object.keys(EQ_GROUPS).find(g => EQ_GROUPS[g].eq.includes(eq)) || "free";
 const gymPref = e => e.eq === "cardio" || gymEqs().includes(eqGroup(e.eq));
 function buildPlan(p) {
+  const rt = ROUTINES[p.cat];
+  if (rt && !p.salt) return [...new Set([...(p.force || []).filter(id => EXM[id]), ...rt[p.where === "home" ? "home" : "gym"]])].slice(0, p.n);
   const rnd = rng(dstr(Date.now()) + p.cat + p.salt);
   const home = p.where === "home", full = p.cat === "full";
   // Full body cycles through the lifting groups; other days through the group's focus areas.
@@ -459,9 +463,9 @@ function buildPlan(p) {
   return picked.sort((x, y) => (EXM[x].t === "c" ? 0 : 1) - (EXM[y].t === "c" ? 0 : 1));
 }
 function newPlan(cat, force) {
-  const prefs = lsGet("spotme.prefs." + cat, null);
+  const prefs = lsGet("spotme.prefs." + cat, null), rt = ROUTINES[cat];
   // Every focus area; at the gym the preferred gear goes first (see buildPlan).
-  const p = { cat, opts: Object.keys(CATS[cat].opts), eqs: Object.keys(EQ_GROUPS), n: cat === "cardio" ? Math.min(3, (prefs && prefs.n) || 2) : Math.max(3, (prefs && prefs.n) || 5), athletes: (prefs && prefs.athletes) || ["a", "b"], salt: 0, force: force ? [force] : [], where: lsGet("spotme.where", "gym") };
+  const p = { cat, opts: Object.keys(CATS[cat].opts), eqs: Object.keys(EQ_GROUPS), n: cat === "cardio" ? Math.min(3, (prefs && prefs.n) || 2) : Math.max(3, (prefs && prefs.n) || 5), athletes: (prefs && prefs.athletes) || (rt ? rt.who.slice() : ["a", "b"]), salt: 0, force: force ? [force] : [], where: rt ? (force && !HOME.has(force) ? "gym" : rt.where) : lsGet("spotme.where", "gym") };
   p.items = buildPlan(p); return p;
 }
 // Swap ideas from the same group: at the gym the preferred gear first, then the same focus
@@ -528,7 +532,7 @@ function render() {
 // Page title: a colored icon tile + big heading. Colors live in styles.css as --pc-<page>.
 const pageTitle = (page, icon, text, extra = "") => `<div class="page-h"><h1 class="pt"><span class="pt-ic ${page}">${ic(icon)}</span>${esc(text)}</h1>${extra}</div>`;
 const gearBtn = () => `<button class="icon-btn gear" data-act="settings" aria-label="Settings">${ic("gear")}<span id="sync" class="sync" role="status"></span></button>`;
-function whereSeg() { const where = lsGet("spotme.where", "gym"); return `<div class="seg where-seg" role="group" aria-label="Where you're training">${[["gym", "Gym", "dumbbell"], ["home", "Home", "home"]].map(([k, n, i]) => `<button data-act="where" data-w="${k}" aria-pressed="${where === k}">${ic(i)}<span class="t">${n}</span></button>`).join("")}</div>`; }
+function whereSeg(plan) { const where = plan ? plan.where : lsGet("spotme.where", "gym"); return `<div class="seg where-seg" role="group" aria-label="Where you're training">${[["gym", "Gym", "dumbbell"], ["home", "Home", "home"]].map(([k, n, i]) => `<button data-act="${plan ? "p-where" : "where"}" data-w="${k}" aria-pressed="${where === k}">${ic(i)}<span class="t">${n}</span></button>`).join("")}</div>`; }
 // Which gear plans and swaps reach for first at the gym.
 // Turned-off gear only fills plan spots nothing else can.
 function gymGear() { const on = gymEqs(); return `<div class="gear-row"><span class="label">Equipment</span><div class="gear-grid" role="group" aria-label="Gear that gym plans and swaps use first">${GEAR.map(([g, n]) => `<button class="gear-t" data-act="gym-eq" data-g="${g}" aria-pressed="${on.includes(g)}">${ic(EQ_GROUPS[g].eq[0])}<span>${n}</span></button>`).join("")}</div></div>`; }
@@ -559,7 +563,7 @@ function vTrain() {
   // Body weight lives on Stats; the scale icon gets there with the keypad already open.
   const weighBtn = `<button class="icon-btn weigh-btn" data-act="weigh" aria-label="Log body weight" title="Log body weight">${ic("scale")}</button>`;
   // No visible title here: the Gym/Home switch leads the header, body weight + settings on the right.
-  h += `<section><div class="page-h train-h"><h1 class="sr-only">Pick a workout</h1>${whereSeg()}<span class="sp"></span>${weighBtn + gearBtn()}</div>${atHome ? "" : gymGear()}<div class="cats">` + PLAN_ORDER.map(c => {
+  h += `<section><div class="page-h train-h"><h1 class="sr-only">Pick a workout</h1>${whereSeg()}<span class="sp"></span>${weighBtn + gearBtn()}</div>${atHome ? "" : gymGear()}<div class="cats">` + PLAN_ORDER.filter(c => !skips(me(), c)).map(c => {
     const cc = catCounts(a, c, atHome), tot = catEx(c).filter(e => !atHome || HOME.has(e.id)).length, last = catLast(a, c);
     const parts = []; if (cc.r) parts.push(`${cc.r} overdue`); if (cc.y) parts.push(`${cc.y} due`); if (cc.g) parts.push(`${cc.g} fresh`);
     return `<button class="cat${c === sug ? " next" : ""}" data-act="cat" data-c="${c}">${c === sug ? '<span class="flag">Up next</span>' : ""}<span class="ci">${catIcon(c, 44)}</span><span><b>${CATS[c].n}</b><div class="sub">${last ? "Last done " + agoText(last) : "Not done yet"} · ${tot} moves${parts.length ? "<br>" + parts.join(" · ") : ""}</div>
@@ -583,7 +587,8 @@ function vPlan() {
   <div class="row" style="gap:12px">${catIcon(p.cat, 52)}<h1>${C.n} day</h1></div></section>
   <section><div class="label">${mi("timer")}How many exercises</div><div class="segbar">${(p.cat === "cardio" ? [1, 2, 3] : [3, 4, 5, 6, 7]).map(n => `<button data-act="p-n" data-n="${n}" aria-pressed="${p.n === n}">${n}</button>`).join("")}</div>
   <div class="label">${mi("users")}Who's lifting</div><div class="chips">${["a", "b"].map(a => `<button class="chip" data-act="p-who" data-a="${a}" aria-pressed="${p.athletes.includes(a)}">${av(a)}${esc(nameOf(a))}</button>`).join("")}</div></section>`;
-  h += `<section><div class="sec-h"><h2>${ic("list")}Today's moves</h2><span class="hint">${esc(gearHint(p.where))}</span></div>`;
+  if (ROUTINES[p.cat]) h += `<section><div class="row">${whereSeg(p)}</div><p class="meta" style="margin:0">${p.salt ? "Mixed up for today. Next time it's back to your usual moves." : "The same moves every time, so you can watch the weights go up. Shuffle mixes them up for a day."}</p></section>`;
+  h += `<section><div class="sec-h"><h2>${ic("list")}Today's moves</h2><span class="hint">${ROUTINES[p.cat] && !p.salt ? "" : esc(gearHint(p.where))}</span></div>`;
   h += p.items.map((id, i) => {
     const ex = EXM[id]; if (!ex) return "";
     return `<div class="ex"><div class="ex-h"><div class="grow"><button class="ex-name" data-act="howto" data-id="${id}">${esc(ex.n)}</button><div class="ex-tags">${exTags(ex, p.cat === "full")}</div></div>${miniRings(p.athletes, id)}</div>
@@ -729,7 +734,7 @@ const MILESTONES = [
   { k: "all6", n: "Total package", d: "All 4 workouts, cardio included, within 7 days", ic: "crown", goal: 4, v: s => s.bestRotationAll },
   { k: "pair", n: "Better together", d: "10 workouts as a pair", ic: "users", goal: 10, v: s => s.together },
   { k: "c25", n: "Collector", d: "Earn 25 different badges", ic: "medal", goal: 25, v: s => s.earned },
-  { k: "call", n: "Completionist", d: "Earn every badge", ic: "crown", goal: EX.length, v: s => s.earned },
+  { k: "call", n: "Completionist", d: "Earn every badge", ic: "crown", goal: a => exFor(a).length, v: s => s.earned },
   { k: "s500", n: "500 sets", d: "Log 500 working sets", ic: "bolt", goal: 500, v: s => s.sets },
   { k: "cat", n: "Category complete", d: "Every focus in one category fresh at once", ic: "crown", goal: 1, v: s => s.catComplete },
 ];
@@ -737,25 +742,26 @@ function milestoneStats(a) {
   const ws = sorted().filter(w => w.finishedAt && (w.athletes || []).includes(a) && volume(w, a).n > 0);
   const st = { workouts: ws.length, sets: ws.reduce((s, w) => s + volume(w, a).n, 0), together: ws.filter(w => (w.athletes || []).length > 1).length, earned: Object.keys(idx()[a]).length };
   const weeks = {}; ws.forEach(w => { const k = weekStart(w.startedAt); weeks[k] = (weeks[k] || 0) + 1; }); st.bestWeek = Math.max(0, ...Object.values(weeks));
-  st.bestRotation = 0; st.bestRotationAll = 0; ws.forEach(w => { const set = new Set(ws.filter(x => x.startedAt <= w.startedAt && x.startedAt > w.startedAt - 7 * DAY).map(x => x.focus)); st.bestRotation = Math.max(st.bestRotation, [...set].filter(c => LIFT_CATS.includes(c)).length); st.bestRotationAll = Math.max(st.bestRotationAll, [...set].filter(c => CAT_ORDER.includes(c)).length); });
+  st.bestRotation = 0; st.bestRotationAll = 0; ws.forEach(w => { const set = new Set(ws.filter(x => x.startedAt <= w.startedAt && x.startedAt > w.startedAt - 7 * DAY).map(x => x.focus)); st.bestRotation = Math.max(st.bestRotation, [...set].filter(c => LIFT_CATS.includes(c)).length); st.bestRotationAll = Math.max(st.bestRotationAll, [...set].filter(c => c === "cardio" || LIFT_CATS.includes(c)).length); });
   st.cardioW = ws.filter(w => w.focus === "cardio").length;
   st.cardioMin = ws.reduce((m, w) => m + exList(w).reduce((n, [, e]) => n + (EXM[e.id].cardio ? workSets(e, a).reduce((x, s) => x + (+s.r || 0), 0) : 0), 0), 0);
   // Core has a single focus area, which would make this one too easy.
-  st.catComplete = CAT_ORDER.filter(c => c !== "core").some(c => Object.keys(CATS[c].opts).every(o => optState(a, c, o) === "g")) ? 1 : 0;
+  st.catComplete = CAT_ORDER.filter(c => c !== "core" && !skips(a, c)).some(c => Object.keys(CATS[c].opts).every(o => optState(a, c, o) === "g")) ? 1 : 0;
   return st;
 }
 function vBadges() {
-  const a = state.view; const all = { g: 0, y: 0, r: 0, l: 0 }; EX.forEach(e => all[badge(a, e.id).s]++);
-  const earned = EX.length - all.l; const fresh = all.g;
-  const big = { s: "g", frac: EX.length ? fresh / EX.length : 0 };
+  const a = state.view, mine = exFor(a); const all = { g: 0, y: 0, r: 0, l: 0 }; mine.forEach(e => all[badge(a, e.id).s]++);
+  const earned = mine.length - all.l; const fresh = all.g;
+  const big = { s: "g", frac: mine.length ? fresh / mine.length : 0 };
   let h = `<section>${pageTitle("badges", "medal", "Badges")}
   <div class="segbar" role="group" aria-label="Whose badges">${["a", "b"].map(x => `<button data-act="view" data-a="${x}" aria-pressed="${a === x}">${av(x)}${esc(nameOf(x))}</button>`).join("")}</div>
-  <div class="summary">${ringSvgBig(big)}<div><div class="eyebrow">Fresh right now</div><div class="big num">${fresh}<span style="font-size:1.1rem;color:var(--muted)"> / ${EX.length}</span></div><div class="meta">${earned} earned all-time</div>
+  <div class="summary">${ringSvgBig(big)}<div><div class="eyebrow">Fresh right now</div><div class="big num">${fresh}<span style="font-size:1.1rem;color:var(--muted)"> / ${mine.length}</span></div><div class="meta">${earned} earned all-time</div>
   <div class="counts">${[["g", "Fresh"], ["y", "Due"], ["r", "Overdue"], ["l", "Locked"]].map(([k, n]) => `<div><b class="num">${all[k]}</b><span><i class="sw ${k}"></i>${n}</span></div>`).join("")}</div></div></div>
   <div class="legend-row"><span><i class="sw g"></i>Done in the last ${S().yellow} days</span><span><i class="sw y"></i>${S().yellow}–${S().red - 1} days</span><span><i class="sw r"></i>${S().red}+ days</span></div>
   <p class="meta" style="margin:0">Each badge's ring drains as days pass. Log a working set of that exercise to refill it.</p>
   <div class="chip-scroll">${[["all", "All"], ["r", "Overdue"], ["y", "Due"], ["g", "Fresh"], ["l", "Not earned"]].map(([k, n]) => `<button class="chip" data-act="bf" data-k="${k}" aria-pressed="${state.bFilter === k}">${k !== "all" ? `<i class="sw ${k}"></i>` : ""}${n}${k !== "all" ? ` <span class="num" style="opacity:.7">${all[k]}</span>` : ""}</button>`).join("")}</div></section>`;
   for (const c of CAT_ORDER) {
+    if (skips(a, c)) continue;
     const list = EX.filter(e => e.cat === c).map(e => ({ e, b: badge(a, e.id) })).filter(x => state.bFilter === "all" || x.b.s === state.bFilter);
     const complete = Object.keys(CATS[c].opts).every(o => optState(a, c, o) === "g");
     h += `<section class="cat-block"><div class="sec-h"><h2>${catIcon(c, 28)}${CATS[c].n}</h2>${complete ? `<span class="crown">${mi("crown")}Complete</span>` : `<span class="hint">${list.length} shown</span>`}</div>
@@ -767,7 +773,7 @@ function vBadges() {
     h += `</section>`;
   }
   const ms = milestoneStats(a);
-  h += `<section><div class="sec-h"><h2>${ic("trophy")}Milestones</h2><span class="hint">These never expire</span></div><div class="trophies">${MILESTONES.map(m => { const v = Math.min(m.goal, m.v(ms)); const done = v >= m.goal; return `<div class="trophy${done ? "" : " locked"}"><span class="ti">${ic(m.ic)}</span><span><b>${esc(m.n)}</b><span>${done ? esc(m.d) : esc(m.d) + (m.goal > 1 ? ` · <span class="num">${v}/${m.goal}</span>` : "")}</span></span></div>`; }).join("")}</div></section>`;
+  h += `<section><div class="sec-h"><h2>${ic("trophy")}Milestones</h2><span class="hint">These never expire</span></div><div class="trophies">${MILESTONES.map(m => { const goal = typeof m.goal === "function" ? m.goal(a) : m.goal, v = Math.min(goal, m.v(ms)), done = v >= goal; return `<div class="trophy${done ? "" : " locked"}"><span class="ti">${ic(m.ic)}</span><span><b>${esc(m.n)}</b><span>${done ? esc(m.d) : esc(m.d) + (goal > 1 ? ` · <span class="num">${v}/${goal}</span>` : "")}</span></span></div>`; }).join("")}</div></section>`;
   return h;
 }
 function ringSvgBig(b) { const size = 84, sw = 9, r = (size - sw) / 2, C = 2 * Math.PI * r; return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true"><circle cx="42" cy="42" r="${r}" fill="none" stroke="var(--sunk)" stroke-width="${sw}"/><circle cx="42" cy="42" r="${r}" fill="none" stroke="var(--g)" stroke-width="${sw}" stroke-linecap="round" stroke-dasharray="${(Math.max(.001, b.frac) * C).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 42 42)"/><text x="42" y="48" text-anchor="middle" font-size="18" font-weight="700" fill="var(--ink)" font-family="Barlow Condensed, sans-serif">${Math.round(b.frac * 100)}%</text></svg>`; }
@@ -1864,7 +1870,7 @@ document.addEventListener("click", ev => {
     case "pause": if (!w || w.pausedAt) break; Store.patch(w.id, { pausedAt: Date.now() }, 0); state.rest = null; keepAwake(false); render(); break;
     case "unpause": if (!w || !w.pausedAt) break; Store.patch(w.id, { pausedAt: null, pausedMs: (w.pausedMs || 0) + (Date.now() - w.pausedAt) }, 0); keepAwake(true); render(); break;
     case "playlist": playlistSheet(); break;
-    case "p-where": p.where = b.dataset.w; lsSet("spotme.where", p.where); p.force = []; rebuildPlan(); break;
+    case "p-where": p.where = b.dataset.w; if (!ROUTINES[p.cat]) lsSet("spotme.where", p.where); p.force = []; rebuildPlan(); break;
   }
 });
 

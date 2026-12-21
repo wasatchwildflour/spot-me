@@ -1,10 +1,10 @@
 // Exercise library. cat = workout category, opt = sub-option within it.
 export const CATS = {
-  // Back and shoulders share a day. Plans walk these focus areas in order, so the two alternate.
+  // Every Back & shoulders workout has both: plans fill these focus areas in this order.
   back:      { n: "Back & shoulders", opts: { width: "Width", front: "Front delts", thick: "Thickness", side: "Side delts", lower: "Lower back", rear: "Rear delts", traps: "Traps" } },
   legs:      { n: "Legs",      opts: { quads: "Quads", hams: "Hamstrings", glutes: "Glutes & hips", calves: "Calves" } },
   arms:      { n: "Arms",      opts: { biceps: "Biceps", triceps: "Triceps", forearms: "Forearms" } },
-  // Retired: not in CAT_ORDER, so no card, badges or picks. Kept so any logged chest set would still show.
+  // Chest is Blake's own workout (see SKIPS and ROUTINES), so it isn't in full body or Up next.
   chest:     { n: "Chest",     opts: { upper: "Upper", mid: "Middle", lower: "Lower", fly: "Flys" } },
   // Core has no workout card of its own: its moves get added to any workout.
   core:      { n: "Core",      opts: { abs: "Abs" } },
@@ -13,11 +13,18 @@ export const CATS = {
   // (shoulders still counted apart from back, see fullKey), and a plan takes one move from each in turn.
   full:      { n: "Full body", opts: { legs: "Legs", back: "Back", shoulders: "Shoulders", arms: "Arms" } },
 };
-export const CAT_ORDER = ["back", "legs", "arms", "core", "cardio"];
+export const CAT_ORDER = ["back", "legs", "arms", "chest", "core", "cardio"];
 export const LIFT_CATS = ["back", "legs", "arms"];
 export const fullKey = e => e.cat === "back" && ["front", "side", "rear"].includes(e.opt) ? "shoulders" : e.cat;
 // Workout cards on the Train page (CAT_ORDER stays the list of real exercise groups).
-export const PLAN_ORDER = [...LIFT_CATS, "full", "cardio"];
+export const PLAN_ORDER = [...LIFT_CATS, "chest", "full", "cardio"];
+// Groups a person doesn't do: no Train card on their phone, and no badges to earn.
+export const SKIPS = { b: ["chest"] };
+// Workouts that stay the same every time (Shuffle still mixes them up). The first four moves cover
+// every part of the group; a plan takes as many as it needs from the top. where/who are the defaults.
+export const ROUTINES = { chest: { where: "home", who: ["a"],
+  home: ["bb-bench", "incline-db", "decline-db", "sa-cable-fly", "pushup", "db-fly", "band-press"],
+  gym: ["machine-chest", "incline-machine", "high-low-fly", "pec-deck", "low-high-fly", "smith-bench", "cable-fly"] } };
 export const EQ = { barbell: "Barbell", dumbbell: "Dumbbells", machine: "Machine", cable: "Cable", bodyweight: "Bodyweight", band: "Bands", tool: "Accessory", cardio: "Cardio machine" };
 export const EQ_GROUPS = { free: { n: "Free weights", eq: ["barbell", "dumbbell"] }, machine: { n: "Machines", eq: ["machine"] }, cable: { n: "Cables", eq: ["cable"] }, bodyweight: { n: "Bodyweight", eq: ["bodyweight", "band", "tool"] }, cardio: { n: "Cardio machines", eq: ["cardio"] } };
 
