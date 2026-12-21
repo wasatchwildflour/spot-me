@@ -1,19 +1,21 @@
 // Exercise library. cat = workout category, opt = sub-option within it.
 export const CATS = {
-  back:      { n: "Back",      opts: { width: "Width", thick: "Thickness", lower: "Lower back", traps: "Traps" } },
+  // Back and shoulders share a day. Plans walk these focus areas in order, so the two alternate.
+  back:      { n: "Back & shoulders", opts: { width: "Width", front: "Front delts", thick: "Thickness", side: "Side delts", lower: "Lower back", rear: "Rear delts", traps: "Traps" } },
   legs:      { n: "Legs",      opts: { quads: "Quads", hams: "Hamstrings", glutes: "Glutes & hips", calves: "Calves" } },
   arms:      { n: "Arms",      opts: { biceps: "Biceps", triceps: "Triceps", forearms: "Forearms" } },
+  // Retired: not in CAT_ORDER, so no card, badges or picks. Kept so any logged chest set would still show.
   chest:     { n: "Chest",     opts: { upper: "Upper", mid: "Middle", lower: "Lower", fly: "Flys" } },
-  shoulders: { n: "Shoulders", opts: { front: "Front", side: "Side", rear: "Rear" } },
   // Core has no workout card of its own: its moves get added to any workout.
   core:      { n: "Core",      opts: { abs: "Abs" } },
   cardio:    { n: "Cardio",    opts: { steady: "Steady", hiit: "Intervals", climb: "Climb" } },
-  // Full body has no exercises of its own: its "focus areas" are the five lifting groups,
-  // and a plan takes one move from each in turn.
-  full:      { n: "Full body", opts: { legs: "Legs", back: "Back", chest: "Chest", shoulders: "Shoulders", arms: "Arms" } },
+  // Full body has no exercises of its own: its "focus areas" are the lifting groups
+  // (shoulders still counted apart from back, see fullKey), and a plan takes one move from each in turn.
+  full:      { n: "Full body", opts: { legs: "Legs", back: "Back", shoulders: "Shoulders", arms: "Arms" } },
 };
-export const CAT_ORDER = ["back", "legs", "arms", "chest", "shoulders", "core", "cardio"];
-export const LIFT_CATS = ["back", "legs", "arms", "chest", "shoulders"];
+export const CAT_ORDER = ["back", "legs", "arms", "core", "cardio"];
+export const LIFT_CATS = ["back", "legs", "arms"];
+export const fullKey = e => e.cat === "back" && ["front", "side", "rear"].includes(e.opt) ? "shoulders" : e.cat;
 // Workout cards on the Train page (CAT_ORDER stays the list of real exercise groups).
 export const PLAN_ORDER = [...LIFT_CATS, "full", "cardio"];
 export const EQ = { barbell: "Barbell", dumbbell: "Dumbbells", machine: "Machine", cable: "Cable", bodyweight: "Bodyweight", band: "Bands", tool: "Accessory", cardio: "Cardio machine" };
@@ -176,43 +178,43 @@ X("farmer","Farmer's Carry","back","traps","dumbbell","i","Traps, grip, core",
 ["Log seconds in the reps field","Don't let the weights swing"],"Leaning or shuffling with a rounded back.",{time:1});
 
 /* ============ SHOULDERS ============ */
-X("ohp","Standing Overhead Press","shoulders","front","barbell","c","Front delts, triceps",
+X("ohp","Standing Overhead Press","back","front","barbell","c","Front delts, triceps",
 ["Set the bar at upper-chest height in the rack. Grip just outside shoulders.","Unrack with the bar on your front shoulders.","Squeeze glutes and abs, then press the bar straight overhead.","Move your head back to let the bar pass, then push your head through at the top.","Lower to your upper chest under control."],
 ["Ribs down, don't lean back","Finish with biceps by your ears"],"Arching the lower back to push the weight up.");
-X("db-shoulder","Seated Dumbbell Shoulder Press","shoulders","front","dumbbell","c","Front & side delts, triceps",
+X("db-shoulder","Seated Dumbbell Shoulder Press","back","front","dumbbell","c","Front & side delts, triceps",
 ["Set a bench upright.","Bring dumbbells to shoulder height, palms forward.","Press up until arms are straight and the bells nearly touch.","Lower to about ear level."],
 ["Back flat on the pad","Wrists stacked over elbows"],"Lowering too far and losing tension.");
-X("machine-shoulder","Machine Shoulder Press","shoulders","front","machine","c","Front delts, triceps",
+X("machine-shoulder","Machine Shoulder Press","back","front","machine","c","Front delts, triceps",
 ["Set the seat so the handles start at shoulder height.","Sit with your back on the pad and grip the handles.","Press up until your arms are straight.","Lower slowly."],
 ["Steady tempo","Head against the pad"],"Seat too low so you start below the shoulder.");
-X("arnold","Arnold Press","shoulders","front","dumbbell","c","Front & side delts",
+X("arnold","Arnold Press","back","front","dumbbell","c","Front & side delts",
 ["Sit on an upright bench holding dumbbells at chin height, palms facing you.","As you press up, rotate your palms to face forward.","Finish with arms straight overhead.","Reverse the rotation on the way down."],
 ["Smooth rotation","Lighter than a regular press"],"Rushing the rotation and losing control.");
-X("front-raise","Dumbbell Front Raise","shoulders","front","dumbbell","i","Front delts",
+X("front-raise","Dumbbell Front Raise","back","front","dumbbell","i","Front delts",
 ["Stand tall holding dumbbells in front of your thighs.","With straight arms, raise one or both to eye level.","Pause, then lower slowly."],
 ["Brace your core","No leaning back"],"Swinging the weight up with your hips.");
-X("lat-raise","Dumbbell Lateral Raise","shoulders","side","dumbbell","i","Side delts",
+X("lat-raise","Dumbbell Lateral Raise","back","side","dumbbell","i","Side delts",
 ["Stand tall with light dumbbells at your sides, slight bend in the elbows.","Raise your arms out to the sides until they reach shoulder height.","Lead with your elbows.","Lower slowly over about two seconds."],
 ["Light weight, strict form","Think 'push the walls apart'"],"Swinging and shrugging the weight up.");
-X("cable-lat","Cable Lateral Raise","shoulders","side","cable","i","Side delts",
+X("cable-lat","Cable Lateral Raise","back","side","cable","i","Side delts",
 ["Set a pulley at the lowest position with a D-handle.","Stand side-on, holding the handle with the far hand across your body.","Raise your arm out to the side to shoulder height.","Lower slowly. Finish one side, then switch."],
 ["Constant tension","Lean away slightly for more range"],"Going too heavy and using momentum.");
-X("machine-lat","Machine Lateral Raise","shoulders","side","machine","i","Side delts",
+X("machine-lat","Machine Lateral Raise","back","side","machine","i","Side delts",
 ["Set the seat so the pivot lines up with your shoulders.","Place your arms against the pads.","Raise your elbows out to shoulder height.","Lower slowly."],
 ["Push with the elbows, not the hands","Pause at the top"],"Shrugging to start each rep.");
-X("upright","Cable Upright Row","shoulders","side","cable","i","Side delts, traps",
+X("upright","Cable Upright Row","back","side","cable","i","Side delts, traps",
 ["Attach a straight bar or rope to the low pulley.","Hold it in front of your thighs with a shoulder-width grip.","Pull up along your body, elbows leading, to lower-chest height.","Lower slowly."],
 ["Stop at lower chest to protect shoulders","Elbows higher than hands"],"Pulling too high with a narrow grip.");
-X("rear-delt","Reverse Pec Deck","shoulders","rear","machine","i","Rear delts, upper back",
+X("rear-delt","Reverse Pec Deck","back","rear","machine","i","Rear delts, upper back",
 ["On the pec deck, face the pad and set the handles to the rear position.","Grab the handles with arms straight out in front.","Sweep your arms back in a wide arc until they line up with your body.","Return slowly."],
 ["Soft bend in the elbows","Let the rear delts work, don't over-squeeze the back"],"Shrugging toward your ears.");
-X("face-pull","Face Pull","shoulders","rear","cable","i","Rear delts, rotator cuff",
+X("face-pull","Face Pull","back","rear","cable","i","Rear delts, rotator cuff",
 ["Set a rope at face height.","Grab the rope ends, palms in, step back to straighten arms.","Pull toward your face, splitting the ends past your ears.","Rotate so your fists end beside your head, then return slowly."],
 ["Elbows high","Great for shoulder health"],"Pulling to the chest with elbows low.");
-X("db-reverse-fly","Bent-Over Reverse Fly","shoulders","rear","dumbbell","i","Rear delts",
+X("db-reverse-fly","Bent-Over Reverse Fly","back","rear","dumbbell","i","Rear delts",
 ["Hold light dumbbells and hinge forward until your torso is nearly parallel to the floor.","Let the arms hang with a soft elbow bend.","Raise the dumbbells out to the sides.","Lower slowly."],
 ["Lead with the pinkies","Head neutral"],"Standing up as you lift.");
-X("band-pull-apart","Band Pull-Apart","shoulders","rear","band","i","Rear delts, upper back",
+X("band-pull-apart","Band Pull-Apart","back","rear","band","i","Rear delts, upper back",
 ["Hold a light band in front of your chest with straight arms, hands shoulder width.","Pull the band apart until it touches your chest.","Squeeze your shoulder blades for a second.","Return slowly. Log band color in the weight or notes."],
 ["High reps, 15 to 25","Shoulders stay down"],"Shrugging or arching your back.");
 
@@ -345,6 +347,9 @@ X("seated-calf","Seated Calf Raise","legs","calves","machine","i","Calves (soleu
 X("lp-calf","Leg Press Calf Raise","legs","calves","machine","i","Calves",
 ["Sit in the leg press with the balls of your feet on the bottom edge of the platform.","Keep legs straight but not locked, safeties on.","Push the platform with your toes, then let your heels come back for a stretch."],
 ["Keep the safety handles engaged","Slow and full range"],"Bending the knees to help.");
+X("calf-ext","Calf Extension Machine","legs","calves","machine","i","Calves",
+["Sit with your back against the pad and the balls of your feet on the bottom edge of the plate.","Straighten your legs without locking your knees.","Let your toes come back toward you for a stretch.","Push the plate away with your toes as far as you can and pause."],
+["Move only at the ankles","Slow on the way back"],"Bending the knees to help.");
 X("db-calf","Single-Leg Dumbbell Calf Raise","legs","calves","dumbbell","i","Calves",
 ["Stand with the ball of one foot on a plate or step, holding a dumbbell on the same side.","Hold the rack or wall with your other hand for balance.","Lower your heel for a full stretch.","Rise as high as you can and pause. Finish one side, then switch."],
 ["Pause top and bottom","Knee straight but not locked"],"Bouncing through short reps.");
@@ -411,4 +416,6 @@ X("step-climb","Stairs or Step-Up Climb","cardio","climb","bodyweight","c","Hear
 ["Use a flight of stairs or a sturdy step.","Climb at a steady pace, pushing through your whole foot.","Walk back down and repeat."],
 ["Drive through the heel","Use a rail for balance if you have one"],"Pushing off the bottom foot instead of the top one.",{cardio:1,lo:10,hi:20});
 
+// EXM knows every exercise, retired ones too, so old logs always read. EX is what the app offers.
 export const EXM = Object.fromEntries(EX.map(e => [e.id, e]));
+EX.splice(0, EX.length, ...EX.filter(e => CAT_ORDER.includes(e.cat)));

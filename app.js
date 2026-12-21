@@ -1,4 +1,4 @@
-import { CATS, CAT_ORDER, PLAN_ORDER, LIFT_CATS, EQ, EQ_GROUPS, HOME, WHERE, EX, EXM } from "./exercises.js";
+import { CATS, CAT_ORDER, PLAN_ORDER, LIFT_CATS, fullKey, EQ, EQ_GROUPS, HOME, WHERE, EX, EXM } from "./exercises.js";
 import { firebaseConfig } from "./config.js";
 import { catIcon } from "./cat-icons.js";
 
@@ -75,7 +75,7 @@ const muscles = ex => String(ex.m || "").split(",").map(s => s.trim()).filter(Bo
 const muPills = ex => muscles(ex).map((m, i) => `<span class="pill mu${i ? "" : " main"}">${esc(m)}</span>`).join("");
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + muPills(ex);
 
-const APP_VERSION = 29; // keep in step with CACHE in sw.js
+const APP_VERSION = 30; // keep in step with CACHE in sw.js
 // The Food tab (food log, barcode scanning, plate photos) is switched off for now; the user asked on
 // 2026-12-07. Set this to true to bring it back. Food already logged stays in Firestore and in backups.
 const FOOD_ON = false;
@@ -415,7 +415,7 @@ function dayCal(a, day) {
   return { cal, n };
 }
 const catTitle = w => (CATS[w.focus] && CATS[w.focus].n) || w.title || "Workout";
-// The exercises a workout card covers: full body draws on all five lifting groups.
+// The exercises a workout card covers: full body draws on all the lifting groups.
 const catEx = cat => cat === "full" ? EX.filter(e => LIFT_CATS.includes(e.cat)) : EX.filter(e => e.cat === cat);
 // A full-body day also counts as having trained each group you logged sets in.
 function catLast(a, cat) {
@@ -442,7 +442,7 @@ function buildPlan(p) {
   const home = p.where === "home", full = p.cat === "full";
   // Full body cycles through the lifting groups; other days through the group's focus areas.
   const inCat = e => full ? LIFT_CATS.includes(e.cat) : e.cat === p.cat;
-  const key = e => full ? e.cat : e.opt;
+  const key = e => full ? fullKey(e) : e.opt;
   // At home only what's in the basement; at the gym everything, but preferred gear wins every
   // slot it can fill, so free weights only show up where nothing else works.
   let pool = EX.filter(e => inCat(e) && p.opts.includes(key(e)) && (!home || HOME.has(e.id)));
@@ -472,7 +472,7 @@ const alternatives = (id, exclude, where) => { const ex = EXM[id], gym = where !
 const savedRest = lsGet("spotme.rest", null);
 const state = { view: lsGet("spotme.me", "a"), plan: lsGet("spotme.plan", null), openHist: null, editId: null, confirmDel: null, confirmDiscard: false, confirmRm: null, confirmFinish: false, libQ: "", libC: "", libE: "", progEx: null, showTable: false, rest: savedRest && savedRest.end > Date.now() - 120000 ? savedRest : null, bFilter: "all", histMode: lsGet("spotme.histMode", "cal"), calMonth: null, calDay: null,
   pad: null, statsTab: lsGet("spotme.statsTab", "lifts"), bwOpen: {}, bwDel: null, foodWho: null, foodDay: null, foodAll: false };
-if (state.plan && (!state.plan.cat || !CATS[state.plan.cat])) state.plan = null;
+if (state.plan && (!PLAN_ORDER.includes(state.plan.cat) || !(state.plan.items || []).every(id => EX.includes(EXM[id])))) state.plan = null;
 const savePlan = () => lsSet("spotme.plan", state.plan);
 const ROUTES = ["train", "plan", "workout", "edit", ...(FOOD_ON ? ["food"] : []), "badges", "history", "progress", "library"];
 const route = () => { const h = (location.hash || "").slice(1); return ROUTES.includes(h) ? h : "train"; };
@@ -721,12 +721,12 @@ const MILESTONES = [
   { k: "w50", n: "Half century", d: "Finish 50 workouts", ic: "trophy", goal: 50, v: s => s.workouts },
   { k: "w100", n: "Century club", d: "Finish 100 workouts", ic: "trophy", goal: 100, v: s => s.workouts },
   { k: "wk3", n: "Three-peat", d: "3 workouts in one week", ic: "flame", goal: 3, v: s => s.bestWeek },
-  { k: "rot", n: "Full rotation", d: "All 5 lifting workouts within 7 days", ic: "repeat", goal: 5, v: s => s.bestRotation },
+  { k: "rot", n: "Full rotation", d: "All 3 lifting workouts within 7 days", ic: "repeat", goal: 3, v: s => s.bestRotation },
   { k: "cardio1", n: "Heart starter", d: "Finish a cardio workout", ic: "heart", goal: 1, v: s => s.cardioW },
   { k: "cardio10", n: "Cardio regular", d: "Finish 10 cardio workouts", ic: "heart", goal: 10, v: s => s.cardioW },
   { k: "cmin300", n: "Engine", d: "Log 300 cardio minutes", ic: "flame", goal: 300, v: s => s.cardioMin },
   { k: "cmin1000", n: "Endurance", d: "Log 1,000 cardio minutes", ic: "trophy", goal: 1000, v: s => s.cardioMin },
-  { k: "all6", n: "Total package", d: "All 6 workouts, cardio included, within 7 days", ic: "crown", goal: 6, v: s => s.bestRotationAll },
+  { k: "all6", n: "Total package", d: "All 4 workouts, cardio included, within 7 days", ic: "crown", goal: 4, v: s => s.bestRotationAll },
   { k: "pair", n: "Better together", d: "10 workouts as a pair", ic: "users", goal: 10, v: s => s.together },
   { k: "c25", n: "Collector", d: "Earn 25 different badges", ic: "medal", goal: 25, v: s => s.earned },
   { k: "call", n: "Completionist", d: "Earn every badge", ic: "crown", goal: EX.length, v: s => s.earned },
