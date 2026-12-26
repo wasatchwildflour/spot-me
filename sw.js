@@ -2,11 +2,11 @@
 // where the gym's signal is weak. A new version downloads in the background as one complete set
 // (old and new files never mix), and the app reloads itself at a quiet moment: see the end of app.js.
 // For a release, bump CACHE here and APP_VERSION in app.js together.
-const CACHE = "spotme-v32", VERSION = CACHE.slice("spotme-v".length);
+const CACHE = "spotme-v33", VERSION = CACHE.slice("spotme-v".length);
 // The Firebase SDK, fonts and other pinned downloads. These carry over from version to version, so the
 // app can still open the shared log when the first start after an update has no signal.
 const LIBS = "spotme-libs";
-const SHELL = ["./", "app.js", "exercises.js", "notes.js", "cat-icons.js", "config.js", "styles.css", "manifest.webmanifest", "icons/icon-192.png?v=2", "icons/apple-touch-icon.png?v=2"];
+const SHELL = ["./", "app.js", "exercises.js", "notes.js", "cycle.js", "strength.js", "pixels.js", "cat-icons.js", "config.js", "styles.css", "manifest.webmanifest", "icons/icon-192.png?v=2", "icons/apple-touch-icon.png?v=2"];
 const SDK = ["firebase-app.js", "firebase-auth.js", "firebase-firestore.js"].map(f => "https://www.gstatic.com/firebasejs/10.12.2/" + f);
 const ROOT = new URL("./", location).pathname;
 // Pinned versions never change, so these are safe to serve from the cache (the barcode reader and the

@@ -1,7 +1,10 @@
 import { CATS, CAT_ORDER, PLAN_ORDER, LIFT_CATS, SKIPS, ROUTINES, fullKey, EQ, EQ_GROUPS, HOME, WHERE, EX, EXM } from "./exercises.js";
 import { firebaseConfig } from "./config.js";
-import { catIcon } from "./cat-icons.js";
+import { catIcon, CAT_COLORS } from "./cat-icons.js";
 import { readNotes, setLog as notesToLog, nameWords, matchName } from "./notes.js";
+import { dayN, dayS, normCyc, normCycDay, normCycLog, readCycles, tapDay, phaseSpans, MOODS, SYMPTOMS, ENERGY, FLOWS, TIPS, PARTNER } from "./cycle.js";
+import { fitStrength, PLAIN, PH } from "./strength.js";
+import { px } from "./pixels.js";
 
 /* ================= Icons ================= */
 const IC = {
@@ -65,6 +68,7 @@ const IC = {
   camera:'<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   edit:'<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/>',
   sparkle:'<path d="M11 3l1.6 5.4L18 10l-5.4 1.6L11 17l-1.6-5.4L4 10l5.4-1.6zM18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
+  up:'<path d="M6 14l6-6 6 6"/>',
   key:'<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L20 3M15.5 7.5l3 3M18 5l2.5 2.5"/>',
 };
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${IC[n] || ""}</svg>`;
@@ -76,7 +80,7 @@ const muscles = ex => String(ex.m || "").split(",").map(s => s.trim()).filter(Bo
 const muPills = ex => muscles(ex).map((m, i) => `<span class="pill mu${i ? "" : " main"}">${esc(m)}</span>`).join("");
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + muPills(ex);
 
-const APP_VERSION = 32; // keep in step with CACHE in sw.js
+const APP_VERSION = 33; // keep in step with CACHE in sw.js
 // The Food tab (food log, barcode scanning, plate photos) is switched off for now; the user asked on
 // 2026-12-07. Set this to true to bring it back. Food already logged stays in Firestore and in backups.
 const FOOD_ON = false;
@@ -124,7 +128,8 @@ const newHid = () => (crypto.randomUUID ? crypto.randomUUID() : uid("h") + uid("
 function lsGet(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 const e1rm = (w, r) => (!w || !r) ? 0 : (r === 1 ? w : w * (1 + Math.min(r, 15) / 30));
-let toastT; function toast(msg) { let el = $("#toast"); if (!el) { el = document.createElement("div"); el.id = "toast"; el.className = "toast"; el.setAttribute("role", "status"); document.body.appendChild(el); } el.textContent = msg; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, 2800); }
+// A short message at the bottom. With undo, it stays longer and has a button that calls it.
+let toastT, undoFn = null; function toast(msg, undo) { let el = $("#toast"); if (!el) { el = document.createElement("div"); el.id = "toast"; el.className = "toast"; el.setAttribute("role", "status"); document.body.appendChild(el); } el.textContent = msg; undoFn = undo || null; if (undo) el.insertAdjacentHTML("beforeend", '<button data-act="undo">Undo</button>'); el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; undoFn = null; }, undo ? 6500 : 2800); }
 function numOrNull(v) { v = String(v).trim().replace(",", "."); if (v === "") return null; const n = parseFloat(v); return isFinite(n) ? n : null; }
 
 /* ================= Settings & Store ================= */
@@ -173,6 +178,7 @@ const Store = {
   food: {}, foods: {}, foodWant: new Set(), foodOn: new Set(), foodLoaded: {},
   pending: {}, timers: {}, unsubs: [], F: null, db: null, authed: false, pendingWrites: false, fromCache: false, offline: false, err: null, loaded: false,
   bodyIn: false, bodyWait: null, setWait: null, retry: 0,
+  cycle: normCyc(), cyclelog: {}, cycIn: false, cycWait: null, cycOff: null,
   bump() { this.ver++; scheduleRender(); },
   // Until the shared log has loaded, workouts are kept in this phone's own copy (spotme.local), and
   // they go up when it does (see adopt). Nothing logged on a weak signal gets lost, or half saved.
@@ -201,7 +207,7 @@ const Store = {
   // What this phone kept to itself the last time the cloud couldn't be reached.
   loadSaved() {
     const saved = lsGet("spotme.local", null); if (!isObj(saved)) return;
-    this.workouts = isObj(saved.workouts) ? saved.workouts : {}; this.settings = normSettings(saved.settings); this.body = normBody(saved.body); this.foods = normFoods(saved.foods);
+    this.workouts = isObj(saved.workouts) ? saved.workouts : {}; this.settings = normSettings(saved.settings); this.body = normBody(saved.body); this.foods = normFoods(saved.foods); this.cycle = normCyc(saved.cycle); this.cyclelog = normCycLog(saved.cyclelog);
     for (const m in (isObj(saved.food) ? saved.food : {})) this.food[m] = normFood(saved.food[m]);
     this.bump();
   },
@@ -218,8 +224,9 @@ const Store = {
       this.F.setDoc(this.ref("workouts", id), clone(next[id])).catch(e => this.fail(e));
     }
     this.bodyWait = normBody(saved.body); this.mergeBody();
+    this.cycWait = isObj(saved.cycle) && saved.cycle.on ? { c: normCyc(saved.cycle), log: normCycLog(saved.cyclelog) } : null; this.mergeCycle();
     const food = isObj(saved.food) && Object.keys(saved.food).length || isObj(saved.foods) && Object.keys(saved.foods).length;
-    if (food) lsSet("spotme.local", { ...saved, workouts: {}, body: {} }); else try { localStorage.removeItem("spotme.local"); } catch (e) {}
+    if (food) lsSet("spotme.local", { ...saved, workouts: {}, body: {}, cycle: null, cyclelog: null }); else try { localStorage.removeItem("spotme.local"); } catch (e) {}
     if (n) toast(`Added ${n} workout${n === 1 ? "" : "s"} saved on this phone to the shared log.`);
   },
   mergeBody() {
@@ -229,7 +236,7 @@ const Store = {
   setHousehold(hid) {
     this.flushAll(); // unsaved edits belong to the old log, so send them before switching
     this.hid = hid; lsSet("spotme.hid", hid);
-    this.unsubs.forEach(u => u()); this.unsubs = []; this.workouts = {}; this.body = normBody(); this.food = {}; this.foods = {}; this.foodOn = new Set(); this.foodLoaded = {}; this.loaded = false; this.bodyIn = false; this.bump();
+    this.unsubs.forEach(u => u()); this.unsubs = []; this.workouts = {}; this.body = normBody(); this.cycle = normCyc(); this.cyclelog = {}; this.cycIn = false; this.cycOff = null; this.food = {}; this.foods = {}; this.foodOn = new Set(); this.foodLoaded = {}; this.loaded = false; this.bodyIn = false; this.bump();
     if (this.mode === "cloud" && this.authed) this.subscribe();
   },
   ref(...p) { return this.F.doc(this.db, "households", this.hid, ...p); },
@@ -254,7 +261,7 @@ const Store = {
       renderSync();
     }, err => {
       // The listener is finished after an error, so start again in a bit (10 seconds, then longer).
-      this.err = err.code; this.unsubs.forEach(u => u()); this.unsubs = []; renderSync();
+      this.err = err.code; this.unsubs.forEach(u => u()); this.unsubs = []; this.cycOff = null; renderSync();
       if (!this.retry) toast("Couldn't load the shared log (" + err.code + "). Trying again.");
       this.retry = Math.min(300, (this.retry || 5) * 2); setTimeout(() => { if (this.authed && this.hid && !this.unsubs.length) this.subscribe(); }, this.retry * 1000);
     }));
@@ -269,10 +276,11 @@ const Store = {
     // Body weights: one doc, { a: { "2026-12-06": { t, w } }, b: {...} }, w in lb. Entries are
     // merged in one at a time, so both phones can weigh in without overwriting each other.
     this.unsubs.push(F.onSnapshot(this.ref("meta", "body"), snap => { const b = normBody(snap.exists() ? snap.data() : null); this.bodyIn = true; if (!same(b, this.body)) { this.body = b; this.bump(); } this.mergeBody(); }, () => {}));
+    this.unsubs.push(F.onSnapshot(this.ref("meta", "cycle"), snap => { const c = normCyc(snap.exists() ? snap.data() : null); this.cycIn = true; if (!same(c, this.cycle)) this.cycle = c; this.bump(); this.watchCycLog(); this.mergeCycle(); }, () => {}));
     this.unsubs.push(F.onSnapshot(this.ref("meta", "foods"), snap => { this.foods = normFoods(snap.exists() ? snap.data() : null); this.bump(); }, () => {}));
     this.foodOn = new Set(); this.foodWant.forEach(m => this.subFood(m));
   },
-  saveLocal() { lsSet("spotme.local", { workouts: this.workouts, settings: this.settings, body: this.body, food: this.food, foods: this.foods }); },
+  saveLocal() { lsSet("spotme.local", { workouts: this.workouts, settings: this.settings, body: this.body, cycle: this.cycle, cyclelog: this.cyclelog, food: this.food, foods: this.foods }); },
   // Food months load as they're looked at (meta/food-YYYY-MM), one listener each.
   watchFood(m) { this.foodWant.add(m); if (this.mode === "cloud" && this.hid && this.unsubs.length && !this.foodOn.has(m)) this.subFood(m); },
   subFood(m) {
@@ -306,6 +314,39 @@ const Store = {
     if (this.mode !== "cloud") return this.saveLocal();
     if (!this.hid) return;
     this.F.updateDoc(this.ref("meta", "body"), new this.F.FieldPath(a, day), this.F.deleteField()).catch(err => this.fail(err));
+  },
+  // The cycle tracker (see cycle.js): period days and its settings are in meta/cycle, how each day felt is in
+  // meta/cyclelog. Changes merge in a day at a time, so the two phones can't overwrite each other.
+  setCycle(p) {
+    this.cycle = normCyc(deepMerge(clone(this.cycle), p)); this.bump(); this.watchCycLog();
+    if (this.mode !== "cloud") return this.saveLocal(); if (!this.hid) return;
+    this.F.setDoc(this.ref("meta", "cycle"), clone(p), { merge: true }).catch(e => this.fail(e));
+  },
+  setCycDay(day, v) {
+    const x = normCycDay(v); if (x) this.cyclelog[day] = x; else delete this.cyclelog[day]; this.bump();
+    if (this.mode !== "cloud") return this.saveLocal(); if (!this.hid) return;
+    this.F.setDoc(this.ref("meta", "cyclelog"), { [day]: x || this.F.deleteField() }, { merge: true }).catch(e => this.fail(e));
+  },
+  dropCycle() {
+    const keep = this.cycle.share === "none" ? { share: "none" } : null, cy = this.mode === "cloud" && this.hid && this.ref("meta", "cycle"); // a page hidden from the other phone stays hidden
+    this.cycle = normCyc(keep); this.cyclelog = {}; this.bump();
+    if (this.mode !== "cloud") return this.saveLocal(); if (!this.hid) return;
+    this.F.deleteDoc(this.ref("meta", "cyclelog")).catch(e => this.fail(e));
+    (keep ? this.F.setDoc(cy, keep) : this.F.deleteDoc(cy)).catch(e => this.fail(e));
+  },
+  // Moods, symptoms and notes load only where they're meant to be seen: on that person's phone, or on both
+  // once they're shared. Otherwise they never reach the phone.
+  watchCycLog() {
+    if (this.mode !== "cloud") return;
+    if (!cycNotes()) { if (this.cycOff) { this.cycOff(); this.cycOff = null; } if (Object.keys(this.cyclelog).length) { this.cyclelog = {}; this.bump(); } return; }
+    if (this.cycOff || !this.hid || !this.unsubs.length) return;
+    this.cycOff = this.F.onSnapshot(this.ref("meta", "cyclelog"), snap => { const l = normCycLog(snap.exists() ? snap.data() : null); if (!same(l, this.cyclelog)) { this.cyclelog = l; this.bump(); } }, () => {});
+    this.unsubs.push(this.cycOff);
+  },
+  mergeCycle() {
+    const wait = this.cycWait; if (!wait || !this.cycIn) return; this.cycWait = null;
+    this.setCycle(this.cycle.on ? { p: wait.c.p } : wait.c);
+    for (const day in wait.log) if (!this.cyclelog[day]) this.setCycDay(day, wait.log[day]);
   },
   create(doc) {
     this.workouts[doc.id] = doc; this.bump();
@@ -533,6 +574,8 @@ function dayCal(a, day) {
 function whoOf(w) { const ath = w.athletes || []; const did = ath.filter(a => volume(w, a).n > 0); return did.length ? did : ath; }
 const skips = (a, c) => (SKIPS[a] || []).includes(c);
 const exFor = a => EX.filter(e => !skips(a, e.cat));
+// Short enough to fit on a calendar day.
+const CAT_S = { back: "Back", legs: "Legs", arms: "Arms", chest: "Chest", core: "Core", cardio: "Cardio", full: "Full" };
 const catTitle = w => (CATS[w.focus] && CATS[w.focus].n) || w.title || "Workout";
 // The exercises a workout card covers: full body draws on all the lifting groups.
 const catEx = cat => cat === "full" ? EX.filter(e => LIFT_CATS.includes(e.cat)) : EX.filter(e => e.cat === cat);
@@ -591,14 +634,14 @@ const alternatives = (id, exclude, where) => { const ex = EXM[id], gym = where !
 
 /* ================= App state & routing ================= */
 const savedRest = lsGet("spotme.rest", null);
-const state = { view: lsGet("spotme.me", "a"), plan: lsGet("spotme.plan", null), openHist: null, editId: null, confirmDel: null, confirmDiscard: false, confirmRm: null, confirmFinish: false, libQ: "", libC: "", libE: "", progEx: null, showTable: false, rest: savedRest && savedRest.end > Date.now() - 120000 ? savedRest : null, bFilter: "all", histMode: lsGet("spotme.histMode", "cal"), calMonth: null, calDay: null,
-  pad: null, statsTab: lsGet("spotme.statsTab", "lifts"), bwOpen: {}, bwDel: null, foodWho: null, foodDay: null, foodAll: false };
+const state = { view: lsGet("spotme.me", "a"), plan: lsGet("spotme.plan", null), openHist: null, editId: null, confirmDel: null, confirmDiscard: false, confirmRm: null, confirmFinish: false, libQ: "", libC: "", libE: "", progEx: lsGet("spotme.progEx", null), showTable: false, rest: savedRest && savedRest.end > Date.now() - 120000 ? savedRest : null, bFilter: "all", histMode: lsGet("spotme.histMode", "cal"), calMonth: null, calDay: null,
+  pad: null, statsTab: "all", statsWho: null, statsOpen: null, cycDay: null, cycMonth: null, cycEdit: null, cycWas: null, cycNew: null, cycFrom: 0, cycAll: false, bwOpen: {}, bwDel: null, foodWho: null, foodDay: null, foodAll: false };
 if (state.plan && (!PLAN_ORDER.includes(state.plan.cat) || !(state.plan.items || []).every(id => EX.includes(EXM[id])))) state.plan = null;
 const savePlan = () => lsSet("spotme.plan", state.plan);
-const ROUTES = ["train", "plan", "workout", "edit", ...(FOOD_ON ? ["food"] : []), "badges", "history", "progress", "library"];
+const ROUTES = ["train", "plan", "workout", "edit", ...(FOOD_ON ? ["food"] : []), "badges", "history", "progress", "person", "move", "cycle", "library"];
 const route = () => { const h = (location.hash || "").slice(1); return ROUTES.includes(h) ? h : "train"; };
 if (state.plan && route() !== "plan") { state.plan = null; savePlan(); }
-function go(r) { if (location.hash !== "#" + r) location.hash = r; else render(); window.scrollTo(0, 0); }
+function go(r) { if (UP[r] === drawnRoute) leftAt[drawnRoute] = scrollY; if (location.hash !== "#" + r) location.hash = r; else render(); window.scrollTo(0, 0); }
 
 // Redraws that come from the shared log wait while a finger is on the screen: swapping a button out
 // from under it would swallow the tap. (Three seconds at most, in case the lift is never reported.)
@@ -606,6 +649,7 @@ let holdTill = 0, lastTap = Date.now();
 document.addEventListener("pointerdown", () => { lastTap = Date.now(); holdTill = lastTap + 3000; }, { capture: true, passive: true });
 for (const t of ["pointerup", "pointercancel"]) document.addEventListener(t, () => { holdTill = Date.now() + 250; }, { capture: true, passive: true });
 let rq = false, deferRender = false, drawnDay = "", backTo = null;
+const UP = { move: "person", person: "progress" }, leftAt = {}; // each stats page's parent, and how far down it was
 function scheduleRender(wait) { if (rq) return; rq = true; setTimeout(() => { rq = false; if (Date.now() < holdTill) { scheduleRender(60); return; } const ae = document.activeElement; if (ae && $("#main").contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) { deferRender = true; renderChrome(); return; } render(); }, wait || 16); }
 // The short wait lets a tap that caused the blur (say on a set's check mark) land before the
 // page is redrawn underneath it.
@@ -630,32 +674,36 @@ function renderChrome() {
   const r = route(), act = activeWorkout();
   const red = EX.filter(e => badge(me(), e.id).s === "r").length;
   document.querySelectorAll("#tabs a").forEach(a => {
-    const t = a.dataset.tab; const on = t === r || (t === "train" && (r === "plan" || r === "workout")) || (t === "history" && r === "edit");
+    const t = a.dataset.tab; const on = t === r || (t === "train" && (r === "plan" || r === "workout")) || (t === "history" && r === "edit") || (t === "progress" && (r === "person" || r === "move"));
     if (t === "food") a.hidden = !FOOD_ON; // starts hidden in index.html, so it doesn't flash while off
+    if (t === "cycle") a.hidden = cycHid();
     a.setAttribute("aria-current", on ? "page" : "false");
     a.querySelectorAll(".live,.cnt").forEach(x => x.remove());
     // Your open workout is one tap away; from there, the same tab goes to the Train page.
     if (t === "train") { a.href = act && (act.athletes || []).includes(me()) && r !== "workout" ? "#workout" : "#train"; if (act) a.insertAdjacentHTML("beforeend", '<span class="live" aria-label="Workout in progress"></span>'); }
     if (t === "badges" && red) a.insertAdjacentHTML("beforeend", `<span class="cnt num" aria-label="${red} overdue">${red > 99 ? "99+" : red}</span>`);
+    // A dot from the day a period is due until it's logged, on that person's phone only.
+    if (t === "cycle" && cycMine() && Store.cycle.on && cyc().last && !cyc().stale && cyc().at(todayStr()).soon) a.insertAdjacentHTML("beforeend", '<span class="live due" aria-label="Period due"></span>');
   });
   renderSync();
 }
 // The shared log isn't in yet, so nothing should claim there's no history.
 const waiting = () => !Store.loaded;
-const vWait = r => `<section>${r === "badges" ? pageTitle("badges", "medal", "Badges") : r === "history" ? pageTitle("history", "calendar", "History") : r === "progress" ? pageTitle("stats", "chart", "Stats") : ""}<div class="notice">${Store.err ? "The shared log hasn't loaded yet." : "Loading your shared log…"}</div></section>`;
+const vWait = r => `<section>${r === "badges" ? pageTitle("badges", "medal", "Badges") : r === "history" ? pageTitle("history", "calendar", "History") : ["progress", "person", "move"].includes(r) ? pageTitle("stats", "chart", "Stats") : ""}<div class="notice">${Store.err ? "The shared log hasn't loaded yet." : "Loading your shared log…"}</div></section>`;
+const CHARTED = ["progress", "person", "move", "cycle"]; // pages with charts, drawn to fit the screen's width
 let drawnRoute = "";
 function render() {
   deferRender = false; renderChrome(); drawnDay = todayStr();
   const r = route(); let h;
-  if (waiting() && (["badges", "history", "progress"].includes(r) || (["workout", "edit"].includes(r) && !curWo()))) h = vWait(r);
-  else if (r === "plan") h = vPlan(); else if (r === "workout" || r === "edit") h = vWorkout(); else if (r === "food") h = vFood(); else if (r === "badges") h = vBadges(); else if (r === "history") h = vHistory(); else if (r === "progress") h = vProgress(); else if (r === "library") h = vLibrary(); else h = vTrain();
+  if (waiting() && (["badges", "history", "progress", "person", "move"].includes(r) || (["workout", "edit"].includes(r) && !curWo()))) h = vWait(r);
+  else if (r === "plan") h = vPlan(); else if (r === "workout" || r === "edit") h = vWorkout(); else if (r === "food") h = vFood(); else if (r === "badges") h = vBadges(); else if (r === "history") h = vHistory(); else if (r === "progress") h = vProgress(); else if (r === "person") h = vPerson(); else if (r === "move") h = vMove(); else if (r === "cycle") h = vCycle(); else if (r === "library") h = vLibrary(); else h = vTrain();
   const main = $("#main"), rows = [".chip-scroll.one"], at = drawnRoute === r ? [...main.querySelectorAll(rows)].map(x => x.scrollLeft) : [];
   main.innerHTML = `<div class="wrap stack">${h}</div>`; drawnRoute = r;
   if (at.some(x => x)) main.querySelectorAll(rows).forEach((x, i) => { x.scrollLeft = at[i] || 0; }); // sideways rows stay where they were
   if (backTo && Store.loaded) { const [hash, y] = backTo; backTo = null; if (hash === location.hash) scrollTo(0, y); }
   main.classList.toggle("has-bar", !!main.querySelector(".actionbar"));
   renderSync(); // the sync dot lives inside the page now
-  if (r === "progress") bindCharts();
+  if (CHARTED.includes(r)) bindCharts();
   renderRest(); tick();
 }
 
@@ -955,7 +1003,7 @@ function vHistory() {
 }
 function histItem(w, open) {
   const d = new Date(w.startedAt), ath = whoOf(w);
-  let h = `<div class="h-item"><button class="h-sum" data-act="hist" data-id="${esc(w.id)}" aria-expanded="${open}"><span class="h-date"><b class="num">${d.getDate()}</b><span>${d.toLocaleDateString(undefined, { weekday: "short" })}</span></span><span><b style="font-family:var(--display);font-size:1.2rem;text-transform:uppercase">${esc(catTitle(w))}</b>${w.where === "home" ? ` <span class="pill">${mi("home")}Home</span>` : ""}<br><span class="meta num">${fmtDur(durOf(w))} · ${ath.map(a => { const c = calOf(w, a); return esc(nameOf(a)) + " " + (w.focus === "cardio" ? cardioMins(w, a) + " min" : volume(w, a).n + (volume(w, a).n === 1 ? " set" : " sets")) + (c ? ", " + fmtN(c) + " cal" : ""); }).join(" · ")}</span></span><span>${ath.map(a => `${av(a)}`).join(" ")}</span></button>`;
+  let h = `<div class="h-item"><button class="h-sum" data-act="hist" data-id="${esc(w.id)}" aria-expanded="${open}"><span class="h-date"><b class="num">${d.getDate()}</b><span>${d.toLocaleDateString(undefined, { weekday: "short" })}</span></span><span><b class="h-t">${catIcon(w.focus, 24)}${esc(catTitle(w))}</b>${w.where === "home" ? ` <span class="pill">${mi("home")}Home</span>` : ""}<br><span class="meta num">${fmtDur(durOf(w))} · ${ath.map(a => { const c = calOf(w, a); return esc(nameOf(a)) + " " + (w.focus === "cardio" ? cardioMins(w, a) + " min" : volume(w, a).n + (volume(w, a).n === 1 ? " set" : " sets")) + (c ? ", " + fmtN(c) + " cal" : ""); }).join(" · ")}</span></span><span>${ath.map(a => `${av(a)}`).join(" ")}</span></button>`;
   if (open) {
     h += `<div class="h-body">` + exList(w).map(([, e]) => { const ex = EXM[e.id]; const rows = ath.map(a => { const s = workSets(e, a); return s.length ? `<div>${av(a)}<span class="num">${s.map(x => esc(fmtSet(ex, x))).join(", ")}</span></div>` : ""; }).join(""); return rows || e.note ? `<div class="h-ex"><b>${esc(ex.n)}</b>${rows}${e.note ? `<div><i>${esc(e.note)}</i></div>` : ""}</div>` : ""; }).join("") +
       `<div class="row"><button class="btn small" data-act="edit" data-id="${esc(w.id)}">${ic("edit")}Edit</button><button class="btn small" data-act="repeat" data-id="${esc(w.id)}">${ic("repeat")}Repeat</button>${state.confirmDel === w.id ? `<button class="btn small danger" data-act="del-yes" data-id="${esc(w.id)}">${ic("trash")}Delete for good</button><button class="btn small ghost" data-act="del-no">Keep</button>` : `<button class="btn small ghost danger" data-act="del" data-id="${esc(w.id)}">${ic("trash")}Delete</button>`}</div></div>`;
@@ -966,43 +1014,179 @@ function vCal(list) {
   const now = new Date(), cur = state.calMonth || (now.getFullYear() * 12 + now.getMonth());
   const y = Math.floor(cur / 12), mo = cur % 12, first = new Date(y, mo, 1), days = new Date(y, mo + 1, 0).getDate();
   const byDay = {};
-  for (const w of list) { const k = dstr(w.startedAt); (byDay[k] = byDay[k] || { w: [], who: new Set() }).w.push(w); whoOf(w).forEach(a => byDay[k].who.add(a)); }
+  for (const w of list) { const k = dstr(w.startedAt); (byDay[k] = byDay[k] || { w: [], who: new Set() }).w.unshift(w); whoOf(w).forEach(a => byDay[k].who.add(a)); }
   const inMonth = list.filter(w => { const d = new Date(w.startedAt); return d.getFullYear() === y && d.getMonth() === mo; });
   // Default to the month's latest workout day, also when the picked day's workout was deleted.
   if (!state.calDay || !byDay[state.calDay] || !state.calDay.startsWith(y + "-" + String(mo + 1).padStart(2, "0"))) state.calDay = inMonth.length ? dstr(inMonth[0].startedAt) : null;
   const lead = first.getDay(), today = dstr(Date.now()), isNow = cur === now.getFullYear() * 12 + now.getMonth();
   const label = first.toLocaleDateString(undefined, { month: "long", year: "numeric" });
-  const kind = s => s.has("a") && s.has("b") ? "ab" : s.has("b") ? "b" : "a";
-  const kindN = { a: nameOf("a"), b: nameOf("b"), ab: "Both" };
+  // A day shows what was trained (icon, short name, the type's color) and who trained: the left half of
+  // the bar at the bottom is Blake, the right half Lauren.
+  const whoBar = who => `<span class="cal-who">${["a", "b"].map(a => `<i class="${who.has(a) ? a : ""}"></i>`).join("")}</span>`;
   let h = `<div class="cal"><div class="cal-nav"><button class="icon-btn" data-act="cal-mv" data-d="-1" aria-label="Previous month">${ic("backArrow")}</button><b>${esc(label)}</b><button class="icon-btn" data-act="cal-mv" data-d="1" aria-label="Next month" ${isNow ? "disabled" : ""}>${ic("chev")}</button></div>
   <div class="cal-grid">${["S", "M", "T", "W", "T", "F", "S"].map(d => `<span class="cal-wd">${d}</span>`).join("")}${"<span></span>".repeat(lead)}`;
   for (let d = 1; d <= days; d++) {
     const k = y + "-" + String(mo + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0"), e = byDay[k];
     // An empty day up to today can be tapped to add a workout you did then.
     if (!e) { h += k > today ? `<span class="cal-d"><span class="num">${d}</span></span>` : `<button class="cal-d${k === today ? " today" : ""}" data-act="past" data-d="${k}" aria-label="Add a workout on ${esc(first.toLocaleDateString(undefined, { month: "long" }))} ${d}"><span class="num">${d}</span></button>`; continue; }
-    const kd = kind(e.who);
-    h += `<button class="cal-d on ${kd}${k === today ? " today" : ""}" data-act="cal-day" data-d="${k}" aria-pressed="${state.calDay === k}" aria-label="${esc(new Date(y, mo, d).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}: ${esc(kindN[kd])}, ${e.w.map(w => esc(catTitle(w))).join(", ")}"><span class="num">${d}</span></button>`;
+    const types = [...new Set(e.w.map(w => w.focus))], more = types.length - 1;
+    h += `<button class="cal-d on${k === today ? " today" : ""}" style="--c:${CAT_COLORS[types[0]] || "var(--muted)"}" data-act="cal-day" data-d="${k}" aria-pressed="${state.calDay === k}" aria-label="${esc(new Date(y, mo, d).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}: ${e.w.map(w => esc(catTitle(w) + ", " + whoOf(w).map(nameOf).join(" and "))).join("; ")}"><span class="num">${d}</span><span class="cal-ic${more ? " two" : ""}">${types.slice(0, 2).map(c => catIcon(c, 24) || ic("dumbbell")).join("")}</span><span class="cal-t">${esc(CAT_S[types[0]] || "Other")}${more ? "+" + more : ""}</span>${whoBar(e.who)}</button>`;
   }
-  h += `</div><div class="cal-key"><span><i class="ck a"></i>${av("a", 18)}${esc(nameOf("a"))}</span><span><i class="ck b"></i>${av("b", 18)}${esc(nameOf("b"))}</span><span><i class="ck ab"></i>Both</span><span class="meta num" style="margin-left:auto">${inMonth.length} this month</span></div></div>`;
+  const kinds = {}; for (const w of inMonth) kinds[w.focus] = (kinds[w.focus] || 0) + 1;
+  h += `</div>`;
+  if (inMonth.length) h += `<div class="cal-types">${Object.keys(kinds).sort((x, y) => kinds[y] - kinds[x]).map(c => `<span>${catIcon(c, 22)}${esc(CATS[c] ? CATS[c].n : "Other")} <b class="num">${kinds[c]}</b></span>`).join("")}</div>`;
+  h += `<div class="cal-key">${["a", "b"].map(a => `<span><i class="ck ${a}"></i>${av(a, 18)}${esc(nameOf(a))}</span>`).join("")}<span class="meta num" style="margin-left:auto">${inMonth.length} this month</span></div></div>`;
   const sel = state.calDay && byDay[state.calDay];
   if (sel) h += `<div class="eyebrow" style="margin-top:4px">${esc(new Date(sel.w[0].startedAt).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}</div><div class="hist">${sel.w.map(w => histItem(w, sel.w.length === 1 || state.openHist === w.id)).join("")}</div>`;
   else h += `<div class="meta" style="text-align:center">No workouts this month. Tap a day to add one.</div>`;
   return h;
 }
 
-/* --- Progress --- */
+/* --- Stats ---
+   Three levels: Stats shows each person at a glance, a person's page (#person) has the details, and
+   every exercise has a page of its own (#move) with both people on it. */
 const charts = {};
 const chartW = () => Math.max(280, Math.min(($("#main").clientWidth || 360) - 32 - 22, 520));
+const statsWho = () => ["a", "b"].includes(state.statsWho) ? state.statsWho : me();
+const plural = (n, s) => `${fmtN(n)} ${s}${n === 1 ? "" : "s"}`;
+const noonOf = day => new Date(day + "T12:00").getTime();
+const sinceD = ms => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(new Date(ms).getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) });
+// "▲ 8%", drawn rather than typed so no phone turns the arrow into an emoji.
+const FLAT = .005;
+const chg = v => `<span class="chg">${Math.abs(v) < FLAT ? "Steady" : `<svg viewBox="0 0 10 8" aria-hidden="true"><path d="${v > 0 ? "M5 0l5 8H0z" : "M0 0h10L5 8z"}"/></svg><span class="sr-only">${v > 0 ? "Up" : "Down"} </span>${Math.max(1, Math.round(Math.abs(v) * 100))}%`}</span>`;
+
+// How strong a set is, for comparing an exercise with itself over time: the estimated 1-rep max, or reps
+// when there's no weight. Body-weight moves count your own weight plus anything you added.
+function power(ex, s, lb) {
+  const r = +s.r || 0, w = +s.w || 0;
+  if (ex.time || ex.cardio) return r;
+  return ex.bw ? (lb + w) * (1 + Math.min(r, 40) / 30) : w ? e1rm(w, r) : 1 + r / 30;
+}
+const powerLb = (a, w) => bwAt(a, w.startedAt) || 150;
+// The best set of each lift in each workout, the way strength.js wants it. A move done both with and
+// without weight counts as two, since those numbers can't be compared.
+function strengthRows(a, phaseOf) {
+  const out = [];
+  for (const w of sorted()) {
+    if (!w.finishedAt) continue; const lb = powerLb(a, w), d = dayN(dstr(w.startedAt)), best = {};
+    for (const [, e] of exList(w)) { const ex = EXM[e.id]; if (ex.cardio || ex.time) continue; for (const s of workSets(e, a)) { const k = e.id + (ex.bw || +s.w > 0 ? "" : "~"); best[k] = Math.max(best[k] || 0, power(ex, s, lb)); } }
+    for (const k in best) out.push({ w: w.id, d, e: k, y: Math.log(best[k]), g: phaseOf ? phaseOf(d) : null });
+  }
+  return out;
+}
+// The muscle groups the last-4-weeks chart counts. Shoulders are apart from back; chest is one group.
+const muscleOf = ex => ex.cat === "cardio" ? "" : ex.cat === "back" ? (fullKey(ex) === "shoulders" ? "Shoulders" : "Back") : ex.cat === "chest" ? "Chest" : CATS[ex.cat].opts[ex.opt];
+const MUSCLES = [...new Set(EX.map(muscleOf))].filter(Boolean);
+
+// Everything the Stats pages say about one person, worked out once per change to the log.
+let _ps = {}, _psv = "";
+function personStats(a) {
+  const key = Store.ver + "|" + todayStr(); if (_psv !== key) { _ps = {}; _psv = key; } if (_ps[a]) return _ps[a];
+  const ws = sorted().filter(w => w.finishedAt && volume(w, a).n > 0), T = dayN(todayStr()), age = w => T - dayN(dstr(w.startedAt));
+  const best = {}, bests = {};
+  for (const w of ws.slice().reverse()) for (const [, e] of exList(w)) {
+    const ex = EXM[e.id]; let top = null; for (const s of workSets(e, a)) if (better(ex, s, top)) top = s; if (!top) continue;
+    // The first time with an exercise sets the mark; beating it later is a personal best.
+    if (best[e.id] && better(ex, top, best[e.id])) (bests[e.id] = bests[e.id] || []).push({ id: e.id, w, s: top, was: best[e.id] });
+    if (better(ex, top, best[e.id])) best[e.id] = top;
+  }
+  const wins = Object.values(bests).flat();
+  const sum = list => ({ n: list.length, v: list.reduce((s, w) => s + volume(w, a).v, 0), ms: list.reduce((s, w) => s + durOf(w), 0), pb: wins.filter(x => list.includes(x.w)).length });
+  const recent = ws.filter(w => age(w) < 28), first = ws[ws.length - 1];
+  // Weeks in a row with a workout, up to this week (or last week, while this one has none yet).
+  const wk = new Set(ws.map(w => weekStart(w.startedAt))); let at = weekStart(Date.now()), streak = 0; if (!wk.has(at)) at = weekAdd(at, -1); while (wk.has(at)) { streak++; at = weekAdd(at, -1); }
+  const count = (list, f) => { const o = {}; for (const x of list) { const k = f(x); if (k) o[k] = (o[k] || 0) + 1; } return o; };
+  const sets = {}; for (const w of recent) for (const [, e] of exList(w)) { const m = muscleOf(EXM[e.id]), n = workSets(e, a).length; if (m && n) sets[m] = (sets[m] || 0) + n; }
+  const rows = strengthRows(a), catOf = r => EXM[r.e.replace("~", "")].cat;
+  const groups = CAT_ORDER.map(c => {
+    const hit = ws.filter(w => exList(w).some(([, e]) => EXM[e.id].cat === c && workSets(e, a).length)); if (!hit.length) return null;
+    const moves = {}; for (const w of hit) for (const [, e] of exList(w)) if (EXM[e.id].cat === c && workSets(e, a).length) moves[e.id] = (moves[e.id] || 0) + 1;
+    return { c, ws: hit, moves: Object.keys(moves).sort((x, y) => moves[y] - moves[x]), fit: fitStrength(rows.filter(r => catOf(r) === c), PLAIN) };
+  }).filter(Boolean).sort((x, y) => y.ws.length - x.ws.length);
+  return (_ps[a] = { n: ws.length, first: first ? first.startedAt : 0, ws, streak, fit: fitStrength(rows, PLAIN), now: sum(recent),
+    // Only worth comparing with the 4 weeks before when there was training in all of them.
+    was: first && age(first) >= 55 ? sum(ws.filter(w => age(w) >= 28 && age(w) < 56)) : null,
+    kinds: count(recent, w => w.focus), sets, groups, bests: Object.values(bests).map(l => l[l.length - 1]).sort((x, y) => y.w.startedAt - x.w.startedAt) });
+}
+
+// A small line with a dot at its end. pts are [x, y]; low is the smallest height the picture covers, so a
+// tiny wobble doesn't look like a big swing.
+function spark(pts, W, H, color, low = 0) {
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs, x0 + 1); let y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const lift = Math.max(low, 1e-6) - (y1 - y0); if (lift > 0) { y0 -= lift / 2; y1 += lift / 2; }
+  const sx = x => (4 + (x - x0) / (x1 - x0) * (W - 9)).toFixed(1), sy = y => (5 + (1 - (y - y0) / (y1 - y0)) * (H - 10)).toFixed(1), e = pts[pts.length - 1];
+  return `<svg class="spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true"><path d="${pts.map((p, i) => (i ? "L" : "M") + sx(p[0]) + " " + sy(p[1])).join("")}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${sx(e[0])}" cy="${sy(e[1])}" r="4" fill="${color}" stroke="var(--surface)" stroke-width="2"/></svg>`;
+}
+const fitSpark = (f, W, H, color) => { const n = 24, pts = []; for (let i = 0; i <= n; i++) { const d = f.from + (f.to - f.from) * i / n; pts.push([d, f.at(d)]); } return spark(pts, W, H, color, .06); };
+// The headline: how much stronger, from every lift done more than once.
+function strengthHead(a, f, W) {
+  if (!f) return `<span class="ov-none">${ic("chart")}<span><b>Strength starts with a repeat</b><span class="meta">Do any lift in a second workout and this shows how it's changing.</span></span></span>`;
+  const v = f.at(f.to), word = Math.abs(v) < FLAT ? "since" : v > 0 ? "stronger since" : "down since";
+  return `<span class="ov-str"><span><span class="big-n">${chg(v)}</span><span class="meta">${word} ${esc(sinceD(noonOf(dayS(f.from))))}, from ${plural(f.moves, "repeated move")}</span></span>${W ? fitSpark(f, W, 54, `var(--${a})`) : ""}</span>`;
+}
+const fmtHrs = ms => { const m = Math.round(ms / 60000); return m < 60 ? m + "m" : Math.floor(m / 60) + "h" + (m % 60 && m < 6000 ? " " + m % 60 + "m" : ""); };
+const recentTiles = p => [["Workouts", String(p.now.n), p.was && p.now.n - p.was.n, x => String(x)], ["Lb lifted", fmtK(p.now.v), p.was && p.now.v - p.was.v, fmtK], ["Time", fmtHrs(p.now.ms), p.was && p.now.ms - p.was.ms, fmtHrs], ["New bests", String(p.now.pb), p.was && p.now.pb - p.was.pb, x => String(x)]];
+function ovCard(a) {
+  const p = personStats(a);
+  const head = `<span class="ov-h">${av(a, 48)}<span><b>${esc(nameOf(a))}</b><span class="meta">${p.n ? plural(p.n, "workout") + (p.streak > 1 ? ` · ${p.streak}-week streak` : "") : "No finished workouts yet"}</span></span>${p.n ? ic("chev") : ""}</span>`;
+  if (!p.n) return `<div class="ov">${head}</div>`;
+  const kinds = Object.keys(p.kinds).sort((x, y) => p.kinds[y] - p.kinds[x]);
+  return `<button class="ov" data-act="person" data-a="${a}">${head}${strengthHead(a, p.fit, 128)}
+    <span class="eyebrow">Last 4 weeks</span><span class="tiles">${recentTiles(p).map(([n, v]) => `<span><b class="num">${v}</b><span>${n}</span></span>`).join("")}</span>
+    ${kinds.length ? `<span class="ov-types">${kinds.map(c => `<span>${catIcon(c, 24)}${esc(CAT_S[c] || "Other")} <b class="num">${p.kinds[c]}</b></span>`).join("")}</span>` : ""}</button>`;
+}
+function volChart(id, who, W) {
+  const ws0 = weekStart(Date.now()), weeks = []; for (let i = 7; i >= 0; i--) weeks.push(weekAdd(ws0, -i));
+  const vol = who.map(a => ({ a, name: nameOf(a), color: `var(--${a})`, vals: weeks.map(ws => sorted().filter(w => w.startedAt >= ws && w.startedAt < weekAdd(ws, 1)).reduce((s, w) => s + volume(w, a).v, 0)) })).filter(s => s.vals.some(v => v > 0));
+  return vol.length ? `<section><div class="sec-h"><h3>${ic("calendar")}Weekly volume</h3><span class="hint">Lifting only, lb lifted</span></div><div class="chart" id="${id}">${vol.length > 1 ? `<div class="legend">${vol.map(s => `<span><i style="background:${s.color};height:10px;width:10px"></i>${esc(s.name)}</span>`).join("")}</div>` : ""}${barChart(id, weeks, vol, W)}</div></section>` : "";
+}
 function vProgress() {
-  const tab = state.statsTab === "body" ? "body" : "lifts";
-  const top = `<section>${pageTitle("stats", "chart", "Stats")}<div class="segbar" role="group" aria-label="What to show"><button data-act="stats-tab" data-t="lifts" aria-pressed="${tab === "lifts"}">${ic("barbell")}Lifts</button><button data-act="stats-tab" data-t="body" aria-pressed="${tab === "body"}">${ic("scale")}Body weight</button></div>`;
+  const tab = state.statsTab === "body" ? "body" : "all";
+  const top = `<section>${pageTitle("stats", "chart", "Stats")}<div class="segbar" role="group" aria-label="What to show"><button data-act="stats-tab" data-t="all" aria-pressed="${tab === "all"}">${ic("users")}Overview</button><button data-act="stats-tab" data-t="body" aria-pressed="${tab === "body"}">${ic("scale")}Body weight</button></div>`;
   if (tab === "body") return top + `</section>` + vBody();
+  const who = me() === "b" ? ["b", "a"] : ["a", "b"]; // this phone's owner first
+  if (!who.some(a => personStats(a).n)) return top + `<div class="empty"><b>Stats start after your first workout</b><span>You'll each get your strength over time, what you've been training and your personal bests.</span><a class="btn primary" href="#train">Start training</a></div></section>`;
+  return top + `<p class="meta" style="margin:0">Tap a name for the details, then any workout or exercise.</p>${who.map(ovCard).join("")}</section>` + volChart("c2", ["a", "b"], chartW());
+}
+
+// Best set of one exercise in each workout, oldest first.
+function moveRuns(a, id) {
+  const ex = EXM[id], out = [];
+  for (const w of sorted()) { let b = null; for (const [, e] of exList(w)) if (e.id === id) for (const s of workSets(e, a)) if (better(ex, s, b)) b = s; if (b) out.push({ w, s: b, y: power(ex, b, powerLb(a, w)) }); }
+  return out.reverse();
+}
+function moveRow(a, id) {
+  const ex = EXM[id], r = moveRuns(a, id), n = r.length; if (!n) return "";
+  const f = r[0], l = r[n - 1], alike = ex.bw || !(+f.s.w > 0) === !(+l.s.w > 0);
+  const right = n < 2 ? `<span class="meta">Once</span>` : `${spark(r.map(x => [x.w.startedAt, x.y / f.y]), 62, 30, `var(--${a})`, .1)}${ex.cardio ? `<span class="chg">${n}×</span>` : alike ? chg(l.y / f.y - 1) : ""}`;
+  return `<button class="mv" data-act="prog-of" data-id="${id}"><span><b>${esc(ex.n)}</b><span class="meta num">${esc(lastTxt(ex, l.s))} · ${esc(shortD(l.w.startedAt))}</span></span><span class="mv-r">${right}</span>${ic("chev")}</button>`;
+}
+function vPerson() {
+  const a = statsWho(), p = personStats(a), W = chartW(), col = `var(--${a})`;
+  let h = `<section><div class="row stat-top"><a class="btn ghost small" href="#progress">${ic("backArrow")}Stats</a><div class="seg" role="group" aria-label="Whose stats">${["a", "b"].map(x => `<button data-act="stats-who" data-a="${x}" aria-pressed="${a === x}">${av(x, 22)}<span class="t">${esc(nameOf(x))}</span></button>`).join("")}</div></div>
+  <div class="ov-h who">${av(a, 56)}<span><h1>${esc(nameOf(a))}</h1><span class="meta">${p.n ? `${plural(p.n, "workout")} since ${esc(sinceD(p.first))}${p.streak > 1 ? ` · ${p.streak}-week streak` : ""}` : "No finished workouts yet"}</span></span></div></section>`;
+  if (!p.n) return h + `<div class="empty"><b>Nothing here yet</b><span>${esc(nameOf(a))}'s strength, workouts and personal bests show up after a finished workout.</span></div>`;
+  const f = p.fit;
+  h += `<section><h2>${ic("chart")}Strength</h2><div class="chart" id="pt">${strengthHead(a, f, 0)}${f ? lineChart("pt", [{ a, name: nameOf(a), color: col, pts: f.days.map(q => ({ x: noonOf(dayS(q.d)), y: ((1 + f.at(q.d)) * (1 + q.v) - 1) * 100, t: Store.workouts[q.w] ? catTitle(Store.workouts[q.w]) : "" })) }], W, v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(Math.round(v)) + "%", { signed: true, trend: x => f.at(f.from + (x - noonOf(dayS(f.from))) / DAY) * 100, tip: q => q.t, label: "Overall strength over time" }) : ""}</div>
+  ${f ? `<p class="meta" style="margin:0">Each dot is a workout; the line is the trend. Every lift is only compared with itself, so a leg day and an arm day count the same.</p>` : ""}</section>`;
+  h += `<section><div class="sec-h"><h2>${ic("calendar")}Last 4 weeks</h2>${p.was ? `<span class="hint">vs the 4 weeks before</span>` : ""}</div><div class="tiles card">${recentTiles(p).map(([n, v, d, fmt]) => `<span><b class="num">${v}</b><span>${n}</span>${d == null ? "" : `<span class="d num">${d > 0 ? "+" + fmt(d) : d < 0 ? "−" + fmt(-d) : "Same"}</span>`}</span>`).join("")}</div></section>`;
+  h += `<section><div class="sec-h"><h2>${ic("dumbbell")}Workouts</h2><span class="hint">Tap one to open it</span></div><div class="grp">${p.groups.map(g => {
+    const open = state.statsOpen === g.c;
+    return `<div class="g-item"><button class="g-h" data-act="stats-open" data-c="${g.c}" aria-expanded="${open}">${catIcon(g.c, 40)}<span><b>${esc(CATS[g.c].n)}</b><span class="meta">${plural(g.ws.length, "workout")} · last ${esc(agoText(g.ws[0].startedAt))}</span></span>${g.fit ? chg(g.fit.at(g.fit.to)) : "<span></span>"}<span class="chev">${ic("chev")}</span></button>${open ? `<div class="g-b">${g.moves.map(id => moveRow(a, id)).join("")}<div class="g-days"><span class="label">See the workout</span><div class="chips">${g.ws.slice(0, 6).map(w => `<button class="chip" data-act="see-wo" data-id="${esc(w.id)}">${esc(shortD(w.startedAt))}</button>`).join("")}</div></div></div>` : ""}</div>`;
+  }).join("")}</div></section>`;
+  const mus = MUSCLES.filter(m => p.sets[m]).sort((x, y) => p.sets[y] - p.sets[x]), none = MUSCLES.filter(m => !p.sets[m] && EX.some(e => muscleOf(e) === m && !skips(a, e.cat))), top = mus.length ? p.sets[mus[0]] : 1;
+  h += `<section><div class="sec-h"><h2>${ic("list")}Sets by muscle</h2><span class="hint">Last 4 weeks</span></div><div class="mus card">${mus.map(m => `<span>${esc(m)}</span><span class="bar"><i style="width:${(p.sets[m] / top * 100).toFixed(1)}%;background:${col}"></i></span><b class="num">${p.sets[m]}</b>`).join("")}${none.length ? `<span class="meta none">${mus.length ? "None lately: " + esc(none.join(", ")) + "." : "No lifting in the last 4 weeks."}</span>` : ""}</div></section>`;
+  if (p.bests.length) h += `<section><div class="sec-h"><h2>${ic("trophy")}Personal bests</h2><span class="hint">Newest first</span></div><div class="grp">${p.bests.slice(0, 5).map(x => { const ex = EXM[x.id]; return `<button class="mv solo" data-act="prog-of" data-id="${x.id}"><span><b>${esc(ex.n)}</b><span class="meta num">${esc(shortD(x.w.startedAt))} · before that ${esc(lastTxt(ex, x.was))}</span></span><span class="mv-r"><b class="num best">${esc(lastTxt(ex, x.s))}</b></span>${ic("chev")}</button>`; }).join("")}</div></section>`;
+  if (a === CYC && Store.cycle.on && !cycHid()) h += `<section><a class="g-h cy-link" href="#cycle">${px("o", 40)}<span><b>Strength by cycle phase</b><span class="meta">How lifting changes through the month</span></span><span></span><span class="chev">${ic("chev")}</span></a></section>`;
+  return h + volChart("c2", [a], W);
+}
+
+/* One exercise, both people: the chart, a table of every workout, and the records. */
+function vMove() {
   const counts = {}; for (const w of sorted()) for (const [, e] of exList(w)) if (["a", "b"].some(a => workSets(e, a).length)) counts[e.id] = (counts[e.id] || 0) + 1;
-  const ids = Object.keys(counts).sort((x, y) => counts[y] - counts[x]);
-  if (!ids.length) return top + `<div class="empty"><b>Charts appear after your first workout</b><span>Each exercise gets a strength trend, personal records and weekly volume for both of you.</span><a class="btn primary" href="#train">Start training</a></div></section>`;
+  const ids = Object.keys(counts).sort((x, y) => counts[y] - counts[x]); if (!ids.length) return vProgress();
   if (!state.progEx || !counts[state.progEx]) state.progEx = ids[0];
-  const ex = EXM[state.progEx];
-  const W = chartW();
+  const ex = EXM[state.progEx], W = chartW();
   const series = ["a", "b"].map(a => { const pts = []; for (const w of sorted().slice().reverse()) { let best = 0, bs = null; for (const [, e] of exList(w)) if (e.id === ex.id) for (const s of workSets(e, a)) { const m = metric(ex, s); if (m > best) { best = m; bs = s; } } if (best) pts.push({ x: w.startedAt, y: best, s: bs }); } return { a, name: nameOf(a), color: `var(--${a})`, pts }; }).filter(s => s.pts.length);
   const usesReps = !ex.time && !ex.cardio && series.every(s => s.pts.every(p => !(+p.s.w)));
   // Charts are in lb, or in kg when most of this exercise's sets were typed in kg.
@@ -1010,20 +1194,18 @@ function vProgress() {
   const u = nKg * 2 > nAll ? "kg" : "lb", kg = u === "kg" && !ex.time && !usesReps;
   if (kg) series.forEach(s => s.pts.forEach(p => { p.y = p.y / LB; }));
   const label = ex.cardio ? "Longest session (minutes)" : ex.time ? "Longest hold (seconds)" : usesReps ? "Best reps in a set" : `Estimated 1-rep max (${u})`;
-  let h = top + `<select class="select" id="progSel" aria-label="Exercise">${ids.map(id => `<option value="${id}"${id === ex.id ? " selected" : ""}>${esc(EXM[id].n)} (${counts[id]})</option>`).join("")}</select></section>`;
+  let h = `<section><div class="row stat-top"><a class="btn ghost small" href="#person">${ic("backArrow")}${esc(nameOf(statsWho()))}'s stats</a></div>
+  <div class="ov-h who">${catIcon(ex.cat, 48)}<span><h1>${esc(ex.n)}</h1><span class="ex-tags">${exTags(ex)}</span></span></div>
+  <div class="mv-pick"><select class="select" id="progSel" aria-label="Exercise">${CAT_ORDER.map(c => { const l = ids.filter(id => EXM[id].cat === c); return l.length ? `<optgroup label="${esc(CATS[c].n)}">${l.map(id => `<option value="${id}"${id === ex.id ? " selected" : ""}>${esc(EXM[id].n)} (${counts[id]})</option>`).join("")}</optgroup>` : ""; }).join("")}</select><button class="btn" data-act="howto" data-id="${ex.id}">${ic("info")}How to</button></div></section>`;
   h += `<section><div class="sec-h"><h3>${esc(label)}</h3><button class="btn small ghost" data-act="tbl">${state.showTable ? "Hide table" : "Show table"}</button></div>
   <div class="chart" id="c1"><div class="legend">${series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div>${lineChart("c1", series, W, v => fmtN(v), { tip: p => fmtSet(ex, p.s) })}</div>`;
   if (state.showTable) h += `<div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Who</th><th>Best set</th><th>${ex.cardio ? "Min" : usesReps ? "Reps" : ex.time ? "Sec" : "Est. 1RM" + (kg ? " kg" : "")}</th></tr></thead><tbody>${series.flatMap(s => s.pts.map(p => ({ ...p, who: s.name }))).sort((x, y) => y.x - x.x).map(p => `<tr><td>${new Date(p.x).toLocaleDateString()}</td><td>${esc(p.who)}</td><td>${esc(fmtSet(ex, p.s))}</td><td>${fmtN(p.y)}</td></tr>`).join("")}</tbody></table></div>`;
   h += `<p class="meta" style="margin:0">${ex.cardio ? "Longest session from each workout." : ex.time || usesReps ? "Best set from each workout." : "Estimated from your best set each workout: weight × (1 + reps ÷ 30). Warm-ups are left out."}</p></section>`;
-  h += `<section><h3>${ic("trophy")}Personal records</h3><div class="prs">` + ["a", "b"].map(a => {
+  return h + `<section><h3>${ic("trophy")}Personal records</h3><div class="prs">` + ["a", "b"].map(a => {
     const r = idx()[a][ex.id]; if (!r) return `<div class="wk"><div class="who">${av(a)}<span class="t">${esc(nameOf(a))}</span></div><span class="meta">No sets yet.</span></div>`;
     let heavy = 0; for (const w of sorted()) for (const [, e] of exList(w)) if (e.id === ex.id) for (const s of workSets(e, a)) heavy = Math.max(heavy, +s.w || 0);
     return `<div class="wk"><div class="who">${av(a)}<span class="t">${esc(nameOf(a))}</span></div><dl><div><dt>${ex.cardio ? "Top level" : "Heaviest" + (u === "kg" ? " kg" : "")}</dt><dd class="num">${ex.cardio ? fmtW(heavy || null) : fmtU(heavy || null, u)}</dd></div><div><dt>${ex.cardio ? "Minutes" : ex.time ? "Longest" : usesReps ? "Reps" : "1RM"}</dt><dd class="num">${fmtN(kg ? r.best / LB : r.best)}</dd></div><div><dt>Done</dt><dd class="num">${r.count}×</dd></div></dl><span class="meta">Best: ${esc(fmtSet(ex, r.bestSet))}</span></div>`;
   }).join("") + `</div></section>`;
-  const ws0 = weekStart(Date.now()); const weeks = []; for (let i = 7; i >= 0; i--) weeks.push(weekAdd(ws0, -i));
-  const vol = ["a", "b"].map(a => ({ a, name: nameOf(a), color: `var(--${a})`, vals: weeks.map(ws => sorted().filter(w => w.startedAt >= ws && w.startedAt < weekAdd(ws, 1)).reduce((s, w) => s + volume(w, a).v, 0)) })).filter(s => s.vals.some(v => v > 0));
-  if (vol.length) h += `<section><div class="sec-h"><h3>${ic("calendar")}Weekly volume</h3><span class="hint">Lifting only, lb lifted</span></div><div class="chart" id="c2"><div class="legend">${vol.map(s => `<span><i style="background:${s.color};height:10px;width:10px"></i>${esc(s.name)}</span>`).join("")}</div>${barChart("c2", weeks, vol, W)}</div></section>`;
-  return h;
 }
 /* --- Body weight --- One weigh-in per person per day, kept in lb; each person picks lb or kg. */
 const bwU = a => S().bwUnit && S().bwUnit[a] === "kg" ? "kg" : "lb";
@@ -1049,6 +1231,254 @@ function bodyCard(a) {
     if (open) h += `<div class="bw-list">${list.map(x => `<div class="bw-row"><span>${esc(dayLabel(x.day))}</span><b class="num">${show(x.w)} ${u}</b>${state.bwDel === a + "|" + x.day ? `<button class="btn small danger" data-act="bw-del-yes" data-a="${a}" data-d="${x.day}">Delete</button><button class="btn small ghost" data-act="bw-del-no">Keep</button>` : `<button class="icon-btn" data-act="bw-del" data-a="${a}" data-d="${x.day}" aria-label="Delete ${esc(dayLabel(x.day))}">${ic("trash")}</button>`}</div>`).join("")}</div>`;
   }
   return h + `</div>`;
+}
+/* --- Cycle ---
+   One person's cycle (CYC), drawn in pixels: where today falls, what's likely next, how each day felt, and whether
+   strength changes with the phase. The dates are worked out in cycle.js, the strength in strength.js and
+   the pictures come from pixels.js. That person's phone has everything and decides what the other one shows. */
+const CYC = "b";
+const cycMine = () => me() === CYC;
+const cycHid = () => !cycMine() && Store.cycle.share === "none";
+const cycNotes = () => cycMine() || Store.cycle.share === "all"; // moods, symptoms and notes show on this phone
+const cycReady = () => Store.mode === "local" ? !Store.failed || Store.cycle.on : Store.cycIn;
+const phName = g => Store.cycle.ov ? { p: "Period", f: "Follicular", o: "Ovulation", l: "Luteal" }[g] : { p: "Period", f: "First half", l: "Second half" }[g];
+let _cy = null, _cyv = "";
+// The dates (see readCycles), worked out again only when something changes or a new day starts.
+function cyc() { const k = Store.ver + "|" + todayStr(); if (_cyv !== k) { _cyv = k; _cy = readCycles(Store.cycle, todayStr()); } return _cy; }
+function cycFit() { const R = cyc(); if (R.fit === undefined) R.fit = fitStrength(strengthRows(CYC, d => { const x = R.at(d); return x && !x.est ? x.ph : null; })); return R.fit; }
+const cycDay = () => state.cycDay || todayStr();
+const longD = day => new Date(noonOf(day)).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+const signed = v => Math.abs(v) < FLAT ? "±0%" : (v > 0 ? "+" : "−") + Math.max(1, Math.round(Math.abs(v) * 100)) + "%";
+
+// What the middle of the ring says about a day: [small line, big line, line underneath].
+function cycSay(R, day) {
+  const x = R.at(day), c = Store.cycle, foot = x ? `Cycle day ${x.n}${x.ph ? " · " + phName(x.ph) : ""}` : "";
+  if (!x) return ["Nothing logged", day < R.today ? "Yet" : "Too far", ""];
+  if (x.ph === "p") return [x.est ? "Period likely" : "Period", "Day " + x.per, foot];
+  // Countdowns are only for today; "in 5 days" would be misread on any other day.
+  if (day !== R.today) return x.ov ? ["Ovulation likely", shortD(noonOf(day)), foot] : ["Cycle day", String(x.n), x.ph ? phName(x.ph) : ""];
+  if (R.stale) return ["Last period logged", shortD(noonOf(dayS(R.last.a))), "Add the ones since then"];
+  // The other phone isn't told how late a period is.
+  if (x.late) return cycMine() ? ["Period late", plural(x.late, "day"), `Cycle day ${x.n}`] : ["Period due", "Any day", ""];
+  if (!x.toNext) return ["Period due", "Today", foot];
+  if (x.ov) return ["Ovulation likely", "Today", foot];
+  return c.ov && x.toOv > 0 ? ["Ovulation in", plural(x.toOv, "day"), foot] : ["Period in", plural(x.toNext, "day"), foot];
+}
+// The ring: a pixel block for every day of the cycle, day 1 at the top, going clockwise. Days still to come are lighter.
+const UN = 4; // one "pixel" of the ring, in viewBox units
+function pxBlock(cx, cy, k, fill, extra = "") { const x = Math.round((cx - k * UN / 2) / UN) * UN, y = Math.round((cy - k * UN / 2) / UN) * UN, m = (k - 2) * UN; return `<path d="M${x + UN} ${y}h${m}v${UN}h${UN}v${m}h-${UN}v${UN}h-${m}v-${UN}h-${UN}v-${m}h${UN}z" fill="${fill}"${extra}/>`; }
+function cycRing(R, day) {
+  const x = R.at(day); if (!x) return "";
+  const d = dayN(day), T = dayN(R.today), own = !x.cur && !x.est && R.cycles.find(q => q.a === x.a);
+  const N = Math.min(62, own ? own.len : Math.max(R.len, x.cur ? Math.min(T - x.a + 1, R.len + 12) : 0)), k = N > 44 ? 3 : N > 34 ? 4 : 5, C = 160, rad = 134;
+  let s = "", top = "";
+  for (let i = 0; i < N; i++) {
+    const q = R.at(x.a + i), at = x.a + i, on = at === d || (i === N - 1 && d > at), ang = i / N * 2 * Math.PI - Math.PI / 2, cx = C + rad * Math.cos(ang), cy = C + rad * Math.sin(ang);
+    const fill = q && q.ph ? `var(--c${q.ph})` : "var(--cx)", dim = at > T || x.est || R.stale ? ' opacity=".34"' : "";
+    if (on) { top = pxBlock(cx, cy, k + 4, "var(--pxl)") + pxBlock(cx, cy, k + 2, fill) + (q && q.ov ? pxBlock(cx, cy, 3, "#ffe9a8") : ""); continue; }
+    s += pxBlock(cx, cy, q && q.ov ? Math.max(k, 5) : k, fill, dim);
+    if (q && q.ov) s += pxBlock(cx, cy, 3, "#ffe9a8"); // the flower's heart marks ovulation
+    else if (!dim && k > 3) s += `<path d="M${Math.round((cx - k * UN / 2) / UN) * UN + UN} ${Math.round((cy - k * UN / 2) / UN) * UN + UN}h${UN}v${UN}h-${UN}z" fill="#fff" opacity=".55"/>`;
+  }
+  return `<svg class="cy-ring" viewBox="0 0 320 320" shape-rendering="crispEdges" aria-hidden="true">${s + top}</svg>`;
+}
+// Which days had a workout, for the little dumbbells.
+let _cl = null, _clv = -1;
+function cycLifts() { if (_clv !== Store.ver) { _clv = Store.ver; _cl = {}; for (const w of sorted()) if (w.finishedAt && volume(w, CYC).n) (_cl[dstr(w.startedAt)] = _cl[dstr(w.startedAt)] || []).push(w); } return _cl; }
+// How one day looks, on the week row and in the calendar, and the same in words.
+function cycCell(R, k) {
+  const x = R.at(k), cls = [], say = [];
+  if (x) {
+    if (x.ph === "p") { cls.push(x.est ? "pp" : "p"); say.push(x.est ? "period likely" : "period day " + x.per); }
+    else if (x.soon) { cls.push("pp"); say.push("period due"); }
+    else if (x.ov) { cls.push("ov"); say.push("ovulation likely"); }
+    else if (x.fert) { cls.push("fe"); say.push("fertile window"); }
+  }
+  if (k === R.today) { cls.push("today"); say.push("today"); }
+  if (cycLifts()[k]) say.push("worked out");
+  return { cls: cls.join(" "), say: longD(k) + (say.length ? ": " + say.join(", ") : ""), x };
+}
+function cycMonth(ym, R, draft) {
+  const y = Math.floor(ym / 12), mo = ym % 12, n = new Date(y, mo + 1, 0).getDate(), lifts = cycLifts(), notes = cycNotes();
+  let h = `<div class="cy-cal">${["S", "M", "T", "W", "T", "F", "S"].map(d => `<span class="cal-wd">${d}</span>`).join("")}${"<span></span>".repeat(new Date(y, mo, 1).getDay())}`;
+  for (let d = 1; d <= n; d++) {
+    const k = y + "-" + String(mo + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+    if (draft) { const on = !!draft[k], no = !on && k > R.today && !tapDay(draft, k, R.per, R.today); h += `<button class="cy-d ed${on ? " p" : ""}${k === R.today ? " today" : ""}" data-act="cy-tap" data-d="${k}" aria-pressed="${on}" aria-label="${esc(longD(k))}${on ? ": period" : ""}"${no ? " disabled" : ""}><span class="n">${d}</span></button>`; continue; }
+    const { cls, say, x } = cycCell(R, k);
+    h += `<button class="cy-d ${cls}" data-act="cy-day" data-d="${k}" aria-pressed="${k === cycDay()}" aria-label="${esc(say)}"><span class="n">${d}</span>${x && x.ov ? px("o", 15, "fl") : ""}<span class="mk">${lifts[k] ? px("bell", 13) : ""}${notes && Store.cyclelog[k] ? `<i></i>` : ""}</span></button>`;
+  }
+  return h + `</div>`;
+}
+const ymOf = day => +day.slice(0, 4) * 12 + +day.slice(5, 7) - 1;
+const ymName = ym => new Date(Math.floor(ym / 12), ym % 12, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+const cycHead = (extra = "") => `<div class="page-h"><h1 class="pt cy-t"><span class="pt-ic cycle">${px("heart", 26)}</span>${cycMine() ? "Cycle" : esc(nameOf(CYC)) + "'s cycle"}</h1>${extra}</div>`;
+const cyLens = (id, lo, hi, v) => `<select id="${id}">${Array.from({ length: hi - lo + 1 }, (_, i) => lo + i).map(n => `<option value="${n}"${n === v ? " selected" : ""}>${n} days</option>`).join("")}</select>`;
+const cyShareF = c => { const other = esc(nameOf("a")), opt = (k, n, d) => `<button class="cy-share" data-act="cy-share" data-k="${k}" aria-pressed="${c.share === k}"><span class="rd"></span><span><b>${n}</b><span class="meta">${d}</span></span></button>`;
+  return `<div class="field"><span class="lb">What ${other}'s phone shows</span><div class="cy-shares">${opt("dates", "Cycle and strength", "The dates and phases. No moods, symptoms or notes.")}${opt("all", "Everything", "Moods, symptoms and notes too.")}${opt("none", "Nothing", "The Cycle page goes away on that phone.")}</div></div>`; };
+const cyLenF = c => `<div class="grid2"><div class="field"><label for="cy-len">Usual cycle</label>${cyLens("cy-len", 18, 45, c.len)}</div><div class="field"><label for="cy-per">Usual period</label>${cyLens("cy-per", 2, 10, c.per)}</div></div>`;
+const cyOvF = c => `<label class="cy-check"><input type="checkbox" id="cy-ov"${c.ov ? " checked" : ""}><span><b>Show ovulation and fertile days</b><span class="meta">Turn this off on hormonal birth control. These can't be estimated then.</span></span></label>`;
+
+function vCycle() {
+  if (cycHid()) return `<section>${cycHead()}<div class="notice">${esc(nameOf(CYC))} is keeping this private.</div></section>`;
+  if (!cycReady()) return `<section>${cycHead()}<div class="notice">${Store.mode === "local" || Store.err ? "This opens once the shared log has loaded." : "Loading…"}</div></section>`;
+  const c = Store.cycle, mine = cycMine(), who = mine ? "your" : esc(nameOf(CYC)) + "'s";
+  const n = { ...c, last: "", ...state.cycNew }; // the setup form, kept through redraws
+  if (!c.on) return `<section class="cy">${cycHead()}
+    <div class="pxb cy-hello"><div class="cy-crew">${PH.map(g => px(g, 58)).join("")}</div><h2 class="pxf">Track ${who} cycle</h2><p>See where you are in the month, what's likely next, and whether strength changes along the way.</p></div>
+    <div class="field"><label for="cy-last">First day of the last period</label><input type="date" id="cy-last" max="${todayStr()}" value="${esc(n.last)}"></div>${cyLenF(n)}${cyOvF(n)}${mine ? cyShareF(n) : ""}
+    <button class="pxbtn" data-act="cy-start">${px("heart", 20, "w")}Start tracking</button>
+    <p class="meta" style="margin:0">${mine ? "You can change any of this later." : `Best set up together. ${esc(nameOf(CYC))}'s phone decides what this one shows, and can hide it.`} It's saved in the log you two share, along with your workouts, so anyone with your invite link could open it.</p></section>`;
+  const R = cyc(), T = R.today;
+  if (state.cycEdit) return cycEditing(R);
+  const gear2 = `<button class="icon-btn" data-act="cy-set" aria-label="Cycle settings">${ic("gear")}</button>`;
+  if (!R.last) return `<section class="cy">${cycHead(gear2)}<div class="pxb cy-hello">${px("p", 72)}<h2 class="pxf">No periods logged</h2><p>Add the last one, and any before it you remember.</p><button class="pxbtn" data-act="cy-edit">${ic("calendar")}Add period dates</button></div></section>`;
+  const day = cycDay(), x = R.at(day), [a1, a2, a3] = cycSay(R, day), g = x ? x.ph || "l" : "l", sel = dayN(day);
+  let h = `<section class="cy">${cycHead(gear2)}<div class="cy-week" role="group" aria-label="Days">${[-3, -2, -1, 0, 1, 2, 3].map(i => { const k = dayS(sel + i), { cls, say } = cycCell(R, k); return `<button class="cy-w ${cls}" data-act="cy-day" data-d="${k}" aria-pressed="${!i}" aria-label="${esc(say)}"><span class="wd">${k === T ? "Today" : new Date(noonOf(k)).toLocaleDateString(undefined, { weekday: "short" })}</span><span class="cy-d ${cls}"><span class="n">${+k.slice(8)}</span></span></button>`; }).join("")}</div>
+  <div class="cy-ringbox">${x ? cycRing(R, day) : ""}<div class="cy-mid" role="status"><span class="cy-bob">${px(g, 72)}</span><span class="cy-a">${esc(a1)}</span><b class="cy-b pxf">${esc(a2)}</b><span class="cy-c">${esc(a3)}</span></div></div>
+  ${day === T ? "" : `<div class="cy-back"><span>${esc(longD(day))}</span><button class="btn small" data-act="cy-today">${ic("calendar")}Back to today</button></div>`}
+  ${mine ? cycBtns(R, day) : ""}${mine && R.late > 7 && day === T ? `<p class="cy-note">${R.stale ? "If there really hasn't been a period for 3 months, see a doctor." : "Already had it? Tap Edit period dates below and add it. If not, over a week late is worth a closer look. If pregnancy is possible, a test will tell you. If periods stop for 3 months, see a doctor."}</p>` : ""}</section>`;
+  // The day's log (or, when shared, a look at it).
+  if (day <= T && (mine || (cycNotes() && Store.cyclelog[day]))) h += `<section class="cy">${cycLogCard(day)}</section>`;
+  const tips = (mine ? TIPS : PARTNER)[R.late && day === T ? "late" : g], tip = c.ov || tips.length < 3 ? tips : tips.slice(0, 2);
+  if (!R.stale && (x && x.ph || R.late)) h += `<section class="cy"><div class="pxb cy-tip">${px(g, 40)}<p>${esc(tip[sel % tip.length].replace(/\{name\}/g, nameOf(CYC)))}</p></div></section>`;
+  h += cycStrength(R);
+  const ym = state.cycMonth || ymOf(day), end = ymOf(dayS(R.next.length ? R.next[R.next.length - 1].b : dayN(T)));
+  h += `<section class="cy" id="cy-cal"><div class="sec-h"><h2 class="pxf">Calendar</h2><button class="btn small" data-act="cy-edit">${ic("edit")}Edit period dates</button></div>
+  <div class="pxb"><div class="cal-nav"><button class="icon-btn" data-act="cy-mv" data-d="-1" aria-label="Previous month">${ic("backArrow")}</button><b class="pxf">${esc(ymName(ym))}</b><button class="icon-btn" data-act="cy-mv" data-d="1" aria-label="Next month"${ym >= end ? " disabled" : ""}>${ic("chev")}</button></div>${cycMonth(ym, R)}
+  <div class="cy-key"><span><i class="cy-d p"></i>Period</span><span><i class="cy-d pp"></i>Likely</span>${c.ov ? `<span><i class="cy-d fe"></i>Fertile</span><span>${px("o", 17)}Ovulation</span>` : ""}<span>${px("bell", 15)}Workout</span>${cycNotes() ? `<span><i class="lg"></i>Logged</span>` : ""}</div></div>${cycLine(R, day)}
+  ${R.lens.length < 3 && !lsGet("spotme.cyTip", false) ? `<div class="pxb cy-tip">${px("f", 40)}<div><p><b>Coming from Flo?</b> Add ${who} past periods here: tap Edit period dates, then the first day of each one. With 3 or more, the dates ahead get a lot better, and workouts from those months count in Strength by phase.</p><button class="btn small ghost" data-act="cy-tipx">Got it</button></div></div>` : ""}</section>`;
+  if (mine || cycNotes()) h += cycPast(R) + cycPatterns(R);
+  return h + `<p class="meta cy-foot">Dates ahead are estimates from past cycles, and a few days off is normal. Don't use them as birth control.</p>`;
+}
+// What you can do with the chosen day: start a period, end it, or keep it going.
+function cycBtns(R, day) {
+  const d = dayN(day), x = R.at(day), L = R.last, today = day === R.today; if (day > R.today) return "";
+  const when = today ? "today" : longD(day).replace(/^\w+, /, ""), b = (act, t, main, i) => `<button class="pxbtn${main ? "" : " alt"}" data-act="cy-do" data-k="${act}" data-d="${day}">${i}${t}</button>`;
+  if (x && x.ph === "p") {
+    if (!x.cur) return "";
+    return `<div class="cy-btns">${d < L.b ? b("end", `Last day ${when}`, x.per >= R.per - 1, px("heart", 18, x.per >= R.per - 1 ? "w" : "")) : b("more", "Not over yet", false, px("p", 20))}</div>`;
+  }
+  if (d > L.b && d - L.b <= 2) return `<div class="cy-btns">${b("on", "Still on my period", false, px("p", 20))}</div>`;
+  if (R.cycles.some(q => Math.abs(q.a - d) < 10)) return "";
+  // After a long gap, filling in the missing periods comes first.
+  return `<div class="cy-btns">${R.stale && today ? `<button class="pxbtn" data-act="cy-edit">${ic("calendar")}Add period dates</button>` : ""}${b("start", `Period started ${when}`, today && d >= R.due - 3 && !R.stale, px("p", 22))}</div>`;
+}
+function cycLogCard(day) {
+  const v = Store.cyclelog[day], mine = cycMine(), T = todayStr(), name = day === T ? "today" : longD(day);
+  if (!v) return `<button class="pxb cy-log" data-act="cy-log" data-d="${day}"><span class="cy-faces">${["happy", "calm", "energetic", "sad", "irritated"].map(m => px(m, 34)).join("")}</span><b class="pxf">${day === T ? "How's today?" : "How was " + esc(name) + "?"}</b><span class="meta">Log mood, energy and symptoms</span></button>`;
+  const bits = [...(v.f ? [["flow" + v.f, FLOWS[v.f - 1] + " flow"]] : []), ...(v.e ? [["energy" + v.e, ENERGY[v.e - 1] + " energy"]] : []), ...v.m.filter(k => MOODS[k]).map(k => [k, MOODS[k]]), ...v.s.filter(k => SYMPTOMS[k]).map(k => [k, SYMPTOMS[k]])];
+  const inner = `<span class="cy-logh"><b class="pxf">${day === T ? "Today" : esc(name)}</b>${mine ? `<span class="meta">${mi("edit")} Edit</span>` : ""}</span><span class="cy-bits">${bits.map(([p, n]) => `<span>${px(p, 36)}<span>${esc(n)}</span></span>`).join("")}</span>${v.n ? `<span class="cy-nt">${esc(v.n)}</span>` : ""}`;
+  return mine ? `<button class="pxb cy-log has" data-act="cy-log" data-d="${day}">${inner}</button>` : `<div class="pxb cy-log has">${inner}</div>`;
+}
+// The line under the calendar: the chosen day in words, with its workouts and how strong they were.
+function cycLine(R, day) {
+  const x = R.at(day), ws = cycLifts()[day] || [], f = ws.length ? cycFit() : null;
+  const say = !x ? "" : x.ph === "p" ? `${x.est ? "Period likely, day" : "Period day"} ${x.per}` : `Cycle day ${x.n}${x.ph ? " · " + phName(x.ph) : ""}${x.fert ? " · Fertile window" : ""}`;
+  return `<div class="cy-line"><div><b>${day === R.today ? "Today" : esc(longD(day))}</b><span class="meta">${esc(say)}</span></div>${ws.map(w => { const q = f && f.days.find(z => z.w === w.id); return `<button class="cy-wo" data-act="see-wo" data-id="${esc(w.id)}">${catIcon(w.focus, 26)}<span>${esc(catTitle(w))}</span>${q ? `<b class="num">${signed(q.v)}</b>` : ""}${ic("chev")}</button>`; }).join("")}</div>`;
+}
+/* Strength through the cycle. A phase is only called the strongest when the workouts really back it up.
+   In simulated logs with no real difference, a score (apart) of 2.4 or more turned up 2% of the time or
+   less. A strong effect (5% either way) took about 12 weeks to be found half the time and 26 weeks to be
+   found nearly always, so "steady" also needs that many workouts, and phases that really are close. */
+const CLEAR = 2.4, STEADY = 50;
+function cycStrength(R) {
+  const c = Store.cycle, f = cycFit(), name = cycMine() ? "you" : nameOf(CYC), phs = PH.filter(g => c.ov || g !== "o"), days = f ? f.days.filter(q => q.g) : [], P = f ? f.phase : {};
+  const n = g => P[g] ? P[g].n : 0, ready = days.length >= 6 && phs.filter(g => n(g) >= 2).length >= 2, clear = ready && f.apart >= CLEAR && n(f.best) >= 2 && n(f.low) >= 2;
+  const vs = phs.filter(g => n(g) >= 2).map(g => P[g].v), enough = days.length >= STEADY && phs.every(g => n(g) >= 5) && Math.max(...vs) - Math.min(...vs) < .03;
+  const at = g => ({ p: "on period days", f: c.ov ? "in the follicular phase" : "in the first half", o: "around ovulation", l: c.ov ? "in the luteal phase" : "in the second half" })[g];
+  const head = !ready ? "Too early to tell" : clear ? `Strongest ${at(f.best)}` : enough ? "Steady all month" : "No clear pattern yet";
+  const text = !ready ? `This fills in as ${name === "you" ? "you lift" : esc(name) + " lifts"} in each part of the cycle. A workout counts once its moves have been done more than once. Expect a few months of workouts before there's a clear answer.`
+    : clear ? `About ${signed(P[f.best].v).slice(1)} above usual then, and lowest ${at(f.low)} (${signed(P[f.low].v)}).`
+    : enough ? "Strength holds about the same in every phase. Studies mostly find small differences or none, too." : "The differences so far could still be chance. More workouts will tell.";
+  let h = `<section class="cy"><div class="sec-h"><h2 class="pxf">Strength by phase</h2></div><div class="pxb cy-str"><div><b class="cy-head pxf">${esc(head)}</b><p class="meta">${text}</p></div>
+  <div class="cy-phs${phs.length < 4 ? " three" : ""}">${phs.map(g => `<div class="${g}${clear && g === f.best ? " best" : ""}">${clear && g === f.best ? px("crown", 26, "cr") : ""}${px(g, 48)}<b class="v pxf">${n(g) >= 2 ? signed(P[g].v) : "–"}</b><span class="nm"><i></i>${phName(g)}</span><span class="meta num">${plural(n(g), "workout")}</span></div>`).join("")}</div>`;
+  if (days.length >= 4) h += `<div class="chart" id="cy1">${phaseChart("cy1", R, days, chartW() - 6)}</div><p class="meta">Each square is one workout, by cycle day. It's measured against ${name === "you" ? "your" : esc(name) + "'s"} own trend, so getting stronger over the months doesn't tilt it.</p>`;
+  return h + `</div></section>`;
+}
+function phaseChart(id, R, days, W) {
+  const H = 190, m = { l: 40, r: 8, t: 8, b: 26 }, c = Store.cycle, len = Math.max(R.len, ...days.map(q => R.at(q.d).n));
+  const ys = days.map(q => q.v * 100), hi = Math.max(3, ...ys.map(Math.abs)) * 1.12, ticks = niceTicks(-hi, hi, 4), y0 = ticks[0], y1 = ticks[ticks.length - 1];
+  const sx = n => m.l + (n - .5) / len * (W - m.l - m.r), sy = y => m.t + (1 - (y - y0) / (y1 - y0)) * (H - m.t - m.b), edge = n => m.l + n / len * (W - m.l - m.r);
+  let s = `<svg class="cv" viewBox="0 0 ${W} ${H}" role="img" aria-label="Strength of each workout by cycle day">`;
+  for (const [g, a, b] of phaseSpans(R.len, R.per, c.ov)) s += `<rect x="${edge(a - 1).toFixed(1)}" y="${m.t}" width="${(edge(b) - edge(a - 1)).toFixed(1)}" height="${H - m.t - m.b}" fill="var(--c${g})" opacity=".13"/>`;
+  for (const t of ticks) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${sy(t)}" y2="${sy(t)}" stroke="${t ? "var(--line)" : "var(--muted)"}"/><text x="${m.l - 6}" y="${sy(t) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${t > 0 ? "+" : t < 0 ? "−" : ""}${Math.abs(t)}%</text>`;
+  for (let n = 1; n <= len - 3; n += 7) s += `<text x="${sx(n)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--muted)">Day ${n}</text>`;
+  s += `<line class="xh" x1="0" x2="0" y1="${m.t}" y2="${H - m.b}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/>`;
+  const pts = days.map(q => ({ x: R.at(q.d).n, y: q.v * 100, q })); for (const p of pts) s += `<rect x="${(sx(p.x) - 5).toFixed(1)}" y="${(sy(p.y) - 5).toFixed(1)}" width="10" height="10" fill="var(--c${p.q.g})" stroke="var(--surface)" stroke-width="2"/>`;
+  s += `<rect x="${m.l}" y="0" width="${W - m.l - m.r}" height="${H}" fill="transparent" class="hit"/></svg>`;
+  charts[id] = { type: "line", W, series: [{ pts }], sx, sy, box: p => { const w = Store.workouts[p.q.w]; return `<div style="opacity:.75">${shortD(noonOf(dayS(p.q.d)))} · cycle day ${p.x}</div><div><span class="dot" style="background:var(--c${p.q.g})"></span>${esc(w ? catTitle(w) : "Workout")}: <b>${signed(p.q.v)}</b></div>`; } };
+  return s;
+}
+// Flo calls this "My cycles": how long they run, how much they vary, and each one as a row of pixels.
+function cycPast(R) {
+  const done = R.cycles.filter(q => q.len).reverse(); if (!done.length) return "";
+  const L = R.lens, vary = L.length > 1 ? Math.max(...L) - Math.min(...L) : null, pers = R.cycles.filter(q => q.b < dayN(R.today)), lp = pers.length ? pers[pers.length - 1].b - pers[pers.length - 1].a + 1 : null, last = done[0].len;
+  const row = (n, v, ok, range) => `<div class="cy-stat"><span>${n}<span class="meta">${range}</span></span><b class="pxf">${v}</b><span class="tag${ok ? " ok" : ""}">${ok ? mi("check") + "Typical" : "Outside"}</span></div>`;
+  const off = last < 21 || last > 35 || (lp != null && (lp < 2 || lp > 7)) || (vary != null && vary > 7);
+  const shown = state.cycAll ? done : done.slice(0, 5);
+  let h = `<section class="cy"><h2 class="pxf">${cycMine() ? "My cycles" : "Past cycles"}</h2><div class="pxb">${row("Last cycle", plural(last, "day"), last >= 21 && last <= 35, "Usually 21–35")}${lp != null ? row("Last period", plural(lp, "day"), lp >= 2 && lp <= 7, "Usually 2–7") : ""}${vary != null ? row("Varies by", plural(vary, "day"), vary <= 7, "Usually 7 or less") : ""}
+  ${off && cycMine() ? `<p class="meta">One odd month is common. If it keeps happening, it's worth asking a doctor about.</p>` : ""}</div><div class="pxb cy-hist">`;
+  for (const q of [...(R.last && !R.stale ? [R.last] : []), ...shown]) {
+    const n = q.len || dayN(R.today) - q.a + 1, cells = Math.min(n, 60);
+    h += `<div><span class="cy-hh"><b>${q.len ? plural(n, "day") : `Day ${n} now`}</b><span class="meta">${esc(shortD(noonOf(dayS(q.a))))}${q.len ? " – " + esc(shortD(noonOf(dayS(q.a + q.len - 1)))) : ""}</span></span><span class="cy-row" aria-hidden="true">${Array.from({ length: cells }, (_, i) => { const y = R.at(q.a + i); return `<i class="${y ? y.ph === "p" ? "p" : y.fert ? "o" : "" : ""}"></i>`; }).join("")}</span></div>`;
+  }
+  return h + `${done.length > 5 ? `<button class="btn small ghost" data-act="cy-all">${state.cycAll ? "Show fewer" : `Show all ${done.length}`}</button>` : ""}</div></section>`;
+}
+// Symptoms and moods that keep turning up in the same part of the cycle.
+function cycPatterns(R) {
+  const seen = {}; for (const k in Store.cyclelog) { const x = R.at(k); if (!x || !x.ph) continue; const v = Store.cyclelog[k]; for (const s of [...v.s, ...v.m]) if (s !== "fine" && (SYMPTOMS[s] || MOODS[s])) { const q = seen[s] = seen[s] || { n: 0, p: 0, f: 0, o: 0, l: 0 }; q.n++; q[x.ph]++; } }
+  const list = Object.entries(seen).filter(([, q]) => q.n >= 3).sort((x, y) => y[1].n - x[1].n).slice(0, 6); if (!list.length) return "";
+  const when = { p: "during your period", f: "in the follicular phase", o: "around ovulation", l: "before your period" }; if (!Store.cycle.ov) when.f = "in the first half";
+  if (!cycMine()) { when.p = "during a period"; when.l = "before a period"; }
+  return `<section class="cy"><h2 class="pxf">Patterns</h2><div class="pxb cy-pat">${list.map(([s, q]) => { const g = PH.reduce((x, y) => q[y] > q[x] ? y : x); return `<div>${px(s, 34)}<span><b>${esc(SYMPTOMS[s] || MOODS[s])}</b><span class="meta">${q[g] / q.n >= .6 ? `Mostly ${when[g]}` : "All through the month"}</span></span><b class="num">${q.n}×</b></div>`; }).join("")}</div></section>`;
+}
+// Editing which days were period days. Nothing is saved until Save (or leaving the page).
+function cycEditing(R) {
+  const now = ymOf(R.today), from = state.cycFrom, to = Math.max(now, ymOf(dayS(R.last ? R.last.b : 0))); let h = "";
+  for (let ym = from; ym <= to; ym++) h += `<div class="pxb"><b class="pxf cy-mn">${esc(ymName(ym))}</b>${cycMonth(ym, R, state.cycEdit)}</div>`;
+  return `<section class="cy">${cycHead()}<button class="btn block" data-act="cy-older">${ic("up")}Earlier months</button><div class="cy-months">${h}</div></section>
+  <div class="actionbar cy-bar"><div class="wrap"><p>Tap the first day of a period and ${R.per > 1 ? `all ${R.per} days fill in` : "it's marked"}. Tap any day to add it or take it off.</p><button class="pxbtn alt" data-act="cy-cancel">Cancel</button><button class="pxbtn" data-act="cy-save">${ic("check")}Save dates</button></div></div>`;
+}
+const cycDiff = (n, o) => { const p = {}; for (const k in n) if (n[k] && !o[k]) p[k] = 1; for (const k in o) if (o[k] && !n[k]) p[k] = 0; return p; };
+// Change period days, with a way back.
+function cycSet(p, msg) {
+  if (!Object.keys(p).length) return; const was = Store.cycle.p, back = {}; for (const k in p) back[k] = was[k] ? 1 : 0;
+  Store.setCycle({ p }); toast(msg, () => { Store.setCycle({ p: back }); toast("Undone"); });
+}
+// Only the days changed here are saved, so a change made on the other phone in the meantime stays.
+function cycSaveEdit() { const d = state.cycEdit; state.cycEdit = null; if (d) cycSet(cycDiff(d, state.cycWas), "Period dates saved"); }
+function cycDo(k, day) {
+  const R = cyc(), d = dayN(day), p = {}; if (!R.last) return;
+  if (k === "start") { cycSet(tapDay(Store.cycle.p, day, R.per, R.today) || {}, `Period started ${day === R.today ? "today" : longD(day)}`); state.cycDay = null; }
+  if (k === "end") { for (let i = d + 1; i <= R.last.b; i++) p[dayS(i)] = 0; cycSet(p, "Marked as the last day"); }
+  if (k === "more") cycSet({ [dayS(d + 1)]: 1 }, "Added another day");
+  if (k === "on") { for (let i = R.last.b + 1; i <= d; i++) p[dayS(i)] = 1; cycSet(p, "Added to your period"); }
+}
+const cyPick = (g, k, pic, label, on) => `<button class="cy-pick" data-act="cy-tog" data-g="${g}" data-k="${k}" aria-pressed="${on}">${px(pic, 42)}<span>${esc(label)}</span></button>`;
+function cycLogSheet(day) {
+  const R = cyc(), x = R.at(day), v = clone(Store.cyclelog[day] || { f: 0, e: 0, m: [], s: [], n: "" }), bled = !!(x && x.ph === "p" && !x.est);
+  openSheet(`<div class="sheet-top"><h2 class="pxf">${day === R.today ? "How's today?" : esc(longD(day))}</h2>${closeBtn}</div>
+  ${bled ? `<div class="field"><span class="lb">Flow</span><div class="cy-picks three">${FLOWS.map((n, i) => cyPick("f", i + 1, "flow" + (i + 1), n, v.f === i + 1)).join("")}</div></div>` : ""}
+  <div class="field"><span class="lb">Energy</span><div class="cy-picks three">${ENERGY.map((n, i) => cyPick("e", i + 1, "energy" + (i + 1), n, v.e === i + 1)).join("")}</div></div>
+  <div class="field"><span class="lb">Mood</span><div class="cy-picks">${Object.entries(MOODS).map(([k, n]) => cyPick("m", k, k, n, v.m.includes(k))).join("")}</div></div>
+  <div class="field"><span class="lb">Symptoms</span><div class="cy-picks">${Object.entries(SYMPTOMS).map(([k, n]) => cyPick("s", k, k, n, v.s.includes(k))).join("")}</div></div>
+  <div class="field"><label for="cy-n">Note</label><textarea id="cy-n" rows="2" maxlength="300" placeholder="Anything else about the day">${esc(v.n)}</textarea></div>
+  <div class="sheet-go"><button class="pxbtn" data-act="cy-logsave">${px("heart", 20, "w")}Save</button></div>`, { kind: "cyc", day, v });
+}
+function cycTog(b) {
+  const c = sheetCtx; if (!c || c.kind !== "cyc") return; const { g, k } = b.dataset, v = c.v;
+  if (g === "f" || g === "e") v[g] = v[g] === +k ? 0 : +k;
+  else { v[g] = v[g].includes(k) ? v[g].filter(x => x !== k) : [...v[g], k]; if (g === "s" && v.s.includes(k)) v.s = k === "fine" ? ["fine"] : v.s.filter(x => x !== "fine"); }
+  $("#sheetIn").querySelectorAll(`.cy-pick[data-g="${g}"]`).forEach(x => x.setAttribute("aria-pressed", g === "f" || g === "e" ? v[g] === +x.dataset.k : v[g].includes(x.dataset.k)));
+}
+function cycSettings(ask) {
+  const c = Store.cycle, mine = cycMine();
+  openSheet(`<div class="sheet-top"><h2 class="pxf">Cycle settings</h2>${closeBtn}</div>
+  ${mine ? cyShareF(c) : `<div class="notice">${esc(nameOf(CYC))}'s phone decides what this one shows. Moods, symptoms and notes are ${c.share === "all" ? "shared" : "kept private"}.</div>`}
+  ${cyLenF(c)}<p class="meta" style="margin:0">These count until 3 full cycles are logged. After that the app uses the real ones.</p>${cyOvF(c)}
+  <button class="pxbtn" data-act="close">${ic("check")}Done</button>
+  <p class="meta" style="margin:0">Saved in the log you two share, along with your workouts. Anyone with your invite link could open it.</p>
+  ${mine ? ask ? `<div class="field"><span class="lb">Delete every period, mood and note, on both phones? This can't be undone.</span><div class="grid2"><button class="btn danger" data-act="cy-drop">${ic("trash")}Delete it all</button><button class="btn" data-act="cy-set">Keep it</button></div></div>` : `<button class="btn ghost danger" data-act="cy-dropask">${ic("trash")}Delete all cycle data</button>` : ""}`, { kind: "cycset" });
 }
 /* --- Food --- One log per person per day. Totals use calories and grams per serving × servings. */
 const fmtG = v => v >= 10 ? String(Math.round(v)) : String(r1(v));
@@ -1096,22 +1526,24 @@ const shortD = ms => new Date(ms).toLocaleDateString(undefined, { month: "short"
 function lineChart(id, series, W, fmt, opts) {
   const H = 200, m = { l: 40, r: 10, t: 10, b: 26 }; const all = series.flatMap(s => s.pts);
   let x0 = Math.min(...all.map(p => p.x)), x1 = Math.max(...all.map(p => p.x)); if (x1 - x0 < DAY) { x0 -= 3 * DAY; x1 += 3 * DAY; }
-  const ymin = Math.min(...all.map(p => p.y)), ymax = Math.max(...all.map(p => p.y)); const pad = (ymax - ymin) * .15 || ymax * .1 || 5;
-  const ticks = niceTicks(Math.max(0, ymin - pad), ymax + pad, 4); const y0 = ticks[0], y1 = ticks[ticks.length - 1];
+  const ymin = Math.min(...all.map(p => p.y)), ymax = Math.max(...all.map(p => p.y)); const pad = (ymax - ymin) * .15 || Math.abs(ymax) * .1 || 5, O = opts || {};
+  const ticks = niceTicks(O.signed ? ymin - pad : Math.max(0, ymin - pad), ymax + pad, 4); const y0 = ticks[0], y1 = ticks[ticks.length - 1];
   const sx = x => m.l + (x - x0) / (x1 - x0) * (W - m.l - m.r), sy = y => m.t + (1 - (y - y0) / (y1 - y0)) * (H - m.t - m.b);
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Line chart">`;
-  for (const t of ticks) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${sy(t)}" y2="${sy(t)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${sy(t) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${fmt(t)}</text>`;
+  let s = `<svg class="cv" viewBox="0 0 ${W} ${H}" role="img" aria-label="${O.label || "Line chart"}">`;
+  for (const t of ticks) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${sy(t)}" y2="${sy(t)}" stroke="${O.signed && !t ? "var(--muted)" : "var(--line)"}"/><text x="${m.l - 6}" y="${sy(t) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${fmt(t)}</text>`;
   [x0, (x0 + x1) / 2, x1].forEach((x, i) => s += `<text x="${sx(x)}" y="${H - 6}" font-size="11" fill="var(--muted)" text-anchor="${i === 0 ? "start" : i === 2 ? "end" : "middle"}">${shortD(x)}</text>`);
   s += `<line class="xh" x1="0" x2="0" y1="${m.t}" y2="${H - m.b}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/>`;
-  for (const se of series) { s += `<path d="${se.pts.map((p, i) => (i ? "L" : "M") + sx(p.x).toFixed(1) + " " + sy(p.y).toFixed(1)).join(" ")}" fill="none" stroke="${se.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; se.pts.forEach((p, i) => s += `<circle cx="${sx(p.x)}" cy="${sy(p.y)}" r="${i === se.pts.length - 1 ? 5 : 4}" fill="${se.color}" stroke="var(--surface)" stroke-width="2"/>`); }
+  // With a trend, the points stay loose and the line shows where they're heading.
+  if (O.trend) { const d = []; for (let i = 0; i <= 60; i++) { const x = x0 + (x1 - x0) * i / 60; d.push((i ? "L" : "M") + sx(x).toFixed(1) + " " + sy(O.trend(x)).toFixed(1)); } s += series[0].pts.map(p => `<circle cx="${sx(p.x)}" cy="${sy(p.y)}" r="4" fill="${series[0].color}" opacity=".4"/>`).join("") + `<path d="${d.join("")}" fill="none" stroke="${series[0].color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`; }
+  else for (const se of series) { s += `<path d="${se.pts.map((p, i) => (i ? "L" : "M") + sx(p.x).toFixed(1) + " " + sy(p.y).toFixed(1)).join(" ")}" fill="none" stroke="${se.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; se.pts.forEach((p, i) => s += `<circle cx="${sx(p.x)}" cy="${sy(p.y)}" r="${i === se.pts.length - 1 ? 5 : 4}" fill="${se.color}" stroke="var(--surface)" stroke-width="2"/>`); }
   s += `<rect x="${m.l}" y="0" width="${W - m.l - m.r}" height="${H}" fill="transparent" class="hit"/></svg>`;
-  charts[id] = { type: "line", W, series, sx, fmt, tip: opts && opts.tip }; return s;
+  charts[id] = { type: "line", W, series, sx, fmt, tip: O.tip }; return s;
 }
 function barChart(id, weeks, series, W) {
   const H = 180, m = { l: 40, r: 6, t: 8, b: 26 }; const mx = Math.max(1, ...series.flatMap(s => s.vals)); const ticks = niceTicks(0, mx, 3); const y1 = ticks[ticks.length - 1];
   const sy = v => m.t + (1 - v / y1) * (H - m.t - m.b); const bw = (W - m.l - m.r) / weeks.length, n = series.length, inner = Math.min(14, (bw - 8) / n);
   const fk = v => v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + "k" : fmtN(v);
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Weekly volume">`;
+  let s = `<svg class="cv" viewBox="0 0 ${W} ${H}" role="img" aria-label="Weekly volume">`;
   for (const t of ticks) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${sy(t)}" y2="${sy(t)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${sy(t) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${fk(t)}</text>`;
   weeks.forEach((wk, i) => { const cx = m.l + bw * i + bw / 2, gw = inner * n + 2 * (n - 1);
     series.forEach((se, j) => { const v = se.vals[i], x = cx - gw / 2 + j * (inner + 2), y = sy(v), hh = Math.max(0, H - m.b - y); if (hh > 0) { const rr = Math.min(4, inner / 2, hh); s += `<path d="M${x} ${H - m.b} V${y + rr} Q${x} ${y} ${x + rr} ${y} H${x + inner - rr} Q${x + inner} ${y} ${x + inner} ${y + rr} V${H - m.b} Z" fill="${se.color}"/>`; } });
@@ -1122,14 +1554,16 @@ function barChart(id, weeks, series, W) {
 }
 function bindCharts() {
   for (const id in charts) {
-    const box = document.getElementById(id); if (!box) continue; const c = charts[id], svg = box.querySelector("svg"); if (!svg) continue;
+    const box = document.getElementById(id); if (!box) continue; const c = charts[id], svg = box.querySelector("svg.cv"); if (!svg) continue;
     const tt = document.createElement("div"); tt.className = "tt"; tt.hidden = true; box.appendChild(tt);
-    const place = (html, xv) => { tt.innerHTML = html; tt.hidden = false; const br = box.getBoundingClientRect(), sr = svg.getBoundingClientRect(); let left = (xv / c.W) * sr.width + (sr.left - br.left) + 10; if (left + tt.offsetWidth > br.width - 4) left -= tt.offsetWidth + 20; tt.style.left = Math.max(4, left) + "px"; tt.style.top = (sr.top - br.top + 6) + "px"; };
+    const place = (html, xv, low) => { tt.innerHTML = html; tt.hidden = false; const br = box.getBoundingClientRect(), sr = svg.getBoundingClientRect(); let left = (xv / c.W) * sr.width + (sr.left - br.left) + 10; if (left + tt.offsetWidth > br.width - 4) left -= tt.offsetWidth + 20; tt.style.left = Math.max(4, left) + "px"; tt.style.top = (low ? sr.bottom - br.top - tt.offsetHeight - 30 : sr.top - br.top + 6) + "px"; };
     const hide = () => { tt.hidden = true; const xh = svg.querySelector(".xh"); if (xh) xh.setAttribute("visibility", "hidden"); };
     if (c.type === "line") {
       const hit = svg.querySelector(".hit"), xh = svg.querySelector(".xh");
       const mv = ev => { const r = svg.getBoundingClientRect(), xv = (ev.clientX - r.left) * (c.W / r.width); let best = null, bd = 1e9; for (const se of c.series) for (const p of se.pts) { const d = Math.abs(c.sx(p.x) - xv); if (d < bd) { bd = d; best = p; } } if (!best) return;
-        const X = c.sx(best.x); xh.setAttribute("x1", X); xh.setAttribute("x2", X); xh.setAttribute("visibility", "visible"); const day = dstr(best.x);
+        const X = c.sx(best.x); if (c.sy) { const yv = (ev.clientY - r.top) * (c.W / r.width); let bd2 = 1e9; for (const p of c.series[0].pts) { const d = Math.hypot(c.sx(p.x) - xv, c.sy(p.y) - yv); if (d < bd2) { bd2 = d; best = p; } } } // loose dots: the closest one, not just the closest day
+        if (c.box) { const x = c.sx(best.x); xh.setAttribute("x1", x); xh.setAttribute("x2", x); xh.setAttribute("visibility", "visible"); place(c.box(best), x, c.sy(best.y) < svg.viewBox.baseVal.height / 2); return; } // kept clear of the dot
+        xh.setAttribute("x1", X); xh.setAttribute("x2", X); xh.setAttribute("visibility", "visible"); const day = dstr(best.x);
         place(`<div style="opacity:.75">${shortD(best.x)}</div>` + c.series.map(se => { const p = se.pts.find(q => dstr(q.x) === day); return p ? `<div><span class="dot" style="background:${se.color}"></span>${esc(se.name)}: <b>${c.fmt(p.y)}</b>${c.tip ? ` (${esc(c.tip(p))})` : ""}</div>` : ""; }).join(""), X); };
       hit.addEventListener("pointermove", mv); hit.addEventListener("pointerdown", mv); hit.addEventListener("pointerleave", hide);
     } else svg.querySelectorAll(".bh").forEach(r => { const show = () => { const i = +r.dataset.i; place(`<div style="opacity:.75">Week of ${shortD(c.weeks[i])}</div>` + c.series.map(se => `<div><span class="dot" style="background:${se.color}"></span>${esc(se.name)}: <b>${fmtN(se.vals[i])} lb</b></div>`).join(""), +r.getAttribute("x") + +r.getAttribute("width") / 2); }; r.addEventListener("pointerenter", show); r.addEventListener("pointerdown", show); r.addEventListener("pointerleave", hide); });
@@ -1304,7 +1738,7 @@ function startLog(me) {
   if (Store.mode === "cloud") { Store.seed = true; Store.settings = s; Store.setHousehold(newHid()); if (Store.authed) Store.F.setDoc(Store.ref("meta", "settings"), clone(s)).catch(e => Store.fail(e)); }
   else Store.saveSettings(s);
 }
-function setMe(a) { lsSet("spotme.me", a); state.view = a; lsSet("spotme.view", a); }
+function setMe(a) { lsSet("spotme.me", a); state.view = a; lsSet("spotme.view", a); Store.watchCycLog(); }
 // The invite is addressed to the other person, so it changes when "This phone belongs to" does.
 function refreshInvite() { const l = $("#inviteLink"); if (!l) return; l.textContent = inviteLink(); const p = $("#partnerName"); if (p) p.textContent = nameOf(lsGet("spotme.me", "a") === "a" ? "b" : "a"); drawQR(); }
 let qrLib = null;
@@ -2156,7 +2590,11 @@ document.addEventListener("click", ev => {
     case "pw-save": pastSave(); break;
     case "pw-make": pastMake(); break;
     case "p-last": { const x = p && lastLike(p); if (!x) break; p.items = didIn(x); p.force = []; savePlan(); render(); break; }
-    case "prog-of": state.progEx = b.dataset.id; state.statsTab = "lifts"; lsSet("spotme.statsTab", "lifts"); closeSheet(); go("progress"); break;
+    case "prog-of": state.progEx = b.dataset.id; lsSet("spotme.progEx", state.progEx); closeSheet(); go("move"); break;
+    case "person": state.statsWho = b.dataset.a; state.statsOpen = null; go("person"); break;
+    case "stats-who": state.statsWho = b.dataset.a; render(); break;
+    case "stats-open": state.statsOpen = state.statsOpen === b.dataset.c ? null : b.dataset.c; render(); break;
+    case "see-wo": { const x = Store.workouts[b.dataset.id]; if (!x) break; showDay(x); go("history"); break; }
     case "reopen": { const x = Store.workouts[b.dataset.id]; if (!x || !x.finishedAt) break;
       if (openWorkouts().some(o => (o.athletes || []).some(a => (x.athletes || []).includes(a)))) { toast("Finish the workout in progress first."); break; }
       // The time since Finish doesn't count.
@@ -2180,7 +2618,29 @@ document.addEventListener("click", ev => {
     case "bw-del": state.bwDel = b.dataset.a + "|" + b.dataset.d; render(); break;
     case "bw-del-no": state.bwDel = null; render(); break;
     case "bw-del-yes": Store.delBody(b.dataset.a, b.dataset.d); state.bwDel = null; toast("Weigh-in deleted"); break;
-    case "weigh": state.statsTab = "body"; lsSet("spotme.statsTab", "body"); state.weighFor = b.dataset.a || me(); go("progress"); break;
+    case "undo": { const f = undoFn; undoFn = null; if (f) f(); break; }
+    case "cy-day": { const d = b.dataset.d; state.cycDay = d === todayStr() ? null : d; state.cycMonth = ymOf(d); render(); break; }
+    case "cy-today": state.cycDay = null; state.cycMonth = null; render(); break;
+    case "cy-mv": state.cycMonth = (state.cycMonth || ymOf(cycDay())) + +b.dataset.d; render(); break;
+    case "cy-do": cycDo(b.dataset.k, b.dataset.d); break;
+    case "cy-start": { const d = $("#cy-last").value, len = +$("#cy-len").value, per = +$("#cy-per").value, ov = $("#cy-ov").checked; if (!d || d > todayStr()) { toast(d ? "Pick a day up to today." : "Pick the first day of the last period."); break; }
+      if (dayN(todayStr()) - dayN(d) > 90) { toast("Pick a period from the last 3 months."); break; }
+      Store.setCycle({ on: true, len, per, ov, share: (state.cycNew && state.cycNew.share) || Store.cycle.share, p: tapDay({}, d, per, todayStr()) }); state.cycNew = null; state.cycDay = null; render(); window.scrollTo(0, 0); break; }
+    case "cy-edit": { const R = cyc(); state.cycEdit = { ...Store.cycle.p }; state.cycWas = { ...Store.cycle.p }; state.cycFrom = Math.min(ymOf(todayStr()) - 2, state.cycMonth || Infinity); render(); if (R) { const l = document.querySelectorAll(".cy-months>.pxb"); const el = l[Math.max(0, l.length - 2)]; if (el) el.scrollIntoView({ block: "start" }); window.scrollBy(0, -12); } break; }
+    case "cy-older": { const h0 = document.documentElement.scrollHeight, y = scrollY; state.cycFrom -= 3; render(); window.scrollTo(0, y + document.documentElement.scrollHeight - h0); break; }
+    case "cy-tap": { const R = cyc(), ch = tapDay(state.cycEdit, b.dataset.d, R.per, R.today); if (!ch) break; for (const k in ch) if (ch[k]) state.cycEdit[k] = 1; else delete state.cycEdit[k]; render(); break; }
+    case "cy-cancel": state.cycEdit = null; render(); { const el = $("#cy-cal"); if (el) el.scrollIntoView({ block: "start" }); } break;
+    case "cy-save": cycSaveEdit(); render(); window.scrollTo(0, 0); break;
+    case "cy-tipx": lsSet("spotme.cyTip", true); render(); break;
+    case "cy-all": state.cycAll = !state.cycAll; render(); break;
+    case "cy-log": cycLogSheet(b.dataset.d); break;
+    case "cy-tog": cycTog(b); break;
+    case "cy-logsave": { const c = sheetCtx; if (!c || c.kind !== "cyc") break; c.v.n = $("#cy-n").value.trim(); closeSheet(true); Store.setCycDay(c.day, { ...c.v, t: Date.now() }); toast("Saved"); break; }
+    case "cy-set": cycSettings(); break;
+    case "cy-dropask": cycSettings(true); { const s = $(".sheet-panel"); s.scrollTop = s.scrollHeight; } break;
+    case "cy-share": if (cycMine()) { if (sheetCtx && sheetCtx.kind === "cycset") Store.setCycle({ share: b.dataset.k }); else state.cycNew = { ...state.cycNew, share: b.dataset.k }; b.parentElement.querySelectorAll(".cy-share").forEach(x => x.setAttribute("aria-pressed", x === b)); } break;
+    case "cy-drop": if (cycMine()) { closeSheet(true); state.cycDay = null; state.cycMonth = null; Store.dropCycle(); toast("Cycle data deleted"); window.scrollTo(0, 0); } break;
+    case "weigh": state.statsTab = "body"; state.weighFor = b.dataset.a || me(); go("progress"); break;
     case "food-who": state.foodWho = b.dataset.a; render(); break;
     case "food-day": { const d = shiftDay(foodDay(), +b.dataset.d); state.foodDay = d >= todayStr() ? null : d; render(); break; }
     case "food-all": state.foodAll = !state.foodAll; render(); break;
@@ -2208,7 +2668,7 @@ document.addEventListener("click", ev => {
     case "scan-photo": stopScan(); scanMsg("Take a photo of the barcode"); break;
     case "scan-type": { stopScan(); scanMsg("Camera off. Type the number below."); const r = $("#codeRow"); if (r) { r.hidden = false; const i = $("#codeIn"); if (i) i.focus(); } break; }
     case "scan-lookup": { const i = $("#codeIn"); foodLookup(i ? i.value : ""); break; }
-    case "stats-tab": state.statsTab = b.dataset.t; lsSet("spotme.statsTab", state.statsTab); state.pad = null; render(); break;
+    case "stats-tab": state.statsTab = b.dataset.t; state.pad = null; render(); break;
     case "gym-eq": { const g = b.dataset.g, on = gymEqs(), s = clone(S()); s.gymEq = on.includes(g) ? on.filter(x => x !== g) : GEAR.map(x => x[0]).filter(x => x === g || on.includes(x)); if (!s.gymEq.length) { toast("Keep at least one kind of gear on."); break; } Store.saveSettings(s); break; }
     case "wu": { if (!w) break; const { k, a } = b.dataset, i = +b.dataset.i, log = logOf(w, k, a); log[i].wu = !log[i].wu; setLog(w, k, a, log); render(); break; }
     case "add-set": { if (!w) break; const { k, a } = b.dataset, log = logOf(w, k, a), prev = log[log.length - 1], from = prev || suggest(a, EXM[w.ex[k].id], w.id), st = { w: from.w, r: null, d: false }; if (from.w != null) putU(st, from.u); log.push(st); setLog(w, k, a, log); render(); break; }
@@ -2263,7 +2723,7 @@ document.addEventListener("click", ev => {
     case "save-settings": { const s = clone(S()); for (const a of ["a", "b"]) { s.athletes[a].goal = $("#gl-" + a).value; } s.rest = +$("#st-rest").value; s.bar = +$("#st-bar").value; s.yellow = +$("#st-y").value; s.red = Math.max(s.yellow + 1, +$("#st-r").value); Store.saveSettings(s); closeSheet(); toast("Settings saved"); break; }
     case "copy-invite": { const t = inviteLink(); if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => toast("Invite link copied"), () => toast("Long-press the link to copy it")); else toast("Long-press the link to copy it"); break; }
     case "join-other": closeSheet(); joinSheet(); break;
-    case "export": { const blob = new Blob([JSON.stringify({ app: "spot-me", v: 1, exported: new Date().toISOString(), settings: S(), workouts: Store.workouts, body: Store.body, food: Store.food, foods: Store.foods }, null, 1)], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "spot-me-backup-" + dstr(Date.now()) + ".json"; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); break; }
+    case "export": { const blob = new Blob([JSON.stringify({ app: "spot-me", v: 1, exported: new Date().toISOString(), settings: S(), workouts: Store.workouts, body: Store.body, ...(Store.cycle.on && !cycHid() ? { cycle: Store.cycle, ...(cycNotes() ? { cyclelog: Store.cyclelog } : {}) } : {}), food: Store.food, foods: Store.foods }, null, 1)], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "spot-me-backup-" + dstr(Date.now()) + ".json"; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); break; }
     case "welcome-join": { const v = $("#w-code").value, hid = parseJoin(v); if (!hid) { toast("That doesn't look like an invite link or code."); break; } closeSheet(true); handleJoin(hid, joinWho(v)); break; }
     case "log-who": state.logWho = b.dataset.a; if (w) lsSet("spotme.logWho", { id: w.id, a: state.logWho }); state.pad = null; state.confirmFinish = false; render(); break;
     case "hist-mode": state.histMode = b.dataset.m; lsSet("spotme.histMode", state.histMode); render(); break;
@@ -2285,7 +2745,13 @@ document.addEventListener("input", ev => {
   if (t.dataset.note) Store.patch(w.id, { ex: { [t.dataset.note]: { note: t.value.slice(0, 500) } } }, 900);
 });
 document.addEventListener("change", async ev => {
-  if (ev.target.id === "progSel") { state.progEx = ev.target.value; render(); }
+  // Cycle settings save as they change; the setup form saves when it's sent.
+  if (/^cy-(last|len|per|ov)$/.test(ev.target.id)) {
+    const v = { len: +$("#cy-len").value, per: +$("#cy-per").value, ov: $("#cy-ov").checked };
+    if (sheetCtx && sheetCtx.kind === "cycset") Store.setCycle(v); else state.cycNew = { ...state.cycNew, ...v, last: $("#cy-last").value };
+    return;
+  }
+  if (ev.target.id === "progSel") { state.progEx = ev.target.value; lsSet("spotme.progEx", state.progEx); render(); }
   if (ev.target.id === "scanPhoto") { const f = ev.target.files[0]; ev.target.value = ""; if (f) scanPhoto(f); else if (scanOpen()) startScan(); return; }
   if (ev.target.id === "platePhoto") { const f = ev.target.files[0]; ev.target.value = ""; if (f) plateStart(f); return; }
   if (ev.target.id === "importFile" && ev.target.files[0]) {
@@ -2294,6 +2760,8 @@ document.addEventListener("change", async ev => {
       let n = 0; for (const id in (data.workouts || {})) { const x = data.workouts[id]; if (Store.workouts[id] || !okWorkout(id, x)) continue; x.id = id; Store.create(x); n++; }
       // Weigh-ins: only days not already logged here.
       const bd = normBody(data.body); let nb = 0; for (const a of ["a", "b"]) for (const day in bd[a]) if (!(Store.body[a] || {})[day]) { Store.setBody(a, day, bd[a][day]); nb++; }
+      // Cycle: period days and daily notes that aren't here yet.
+      const cy = normCyc(data.cycle), cl = normCycLog(data.cyclelog); if (cy.on) { const p = {}; for (const k in cy.p) if (!Store.cycle.p[k]) p[k] = 1; Store.setCycle(Store.cycle.on ? { p } : { ...cy, p }); if (cycNotes()) for (const k in cl) if (!Store.cyclelog[k]) Store.setCycDay(k, cl[k]); }
       // Food: entries not already in the log, and saved foods not already saved.
       let nf = 0; const fd = isObj(data.food) ? data.food : {};
       for (const m in fd) { if (!/^\d{4}-\d\d$/.test(m)) continue; const d = normFood(fd[m]); for (const a of ["a", "b"]) for (const id in d[a]) { const e = d[a][id], em = e.d.slice(0, 7); if (!okId(id) || (Store.food[em] && Store.food[em][a][id])) continue; Store.watchFood(em); Store.addFood(a, id, e); nf++; } }
@@ -2312,9 +2780,13 @@ document.addEventListener("keydown", ev => {
   ev.preventDefault();
 });
 window.addEventListener("hashchange", () => { const j = parseJoin(location.hash); if (j) { handleJoin(j, joinWho(location.hash)); return; } let edited = null; if (route() !== "edit") { edited = state.editId; state.editId = null; } state.confirmDiscard = false; state.confirmRm = null; state.confirmFinish = false; state.pad = null;
-  if (route() !== "plan" && state.plan) { state.plan = null; savePlan(); } /* leaving the plan screen any way (Back, tabs, swipe) drops the plan */ render(); window.scrollTo(0, 0); keepAwake(); if (edited) dropBlank(edited);
+  if (route() !== "plan" && state.plan) { state.plan = null; savePlan(); } /* leaving the plan screen any way (Back, tabs, swipe) drops the plan */
+  // Stats opens on the overview, and going back up a level lands where you left off.
+  const to = route(), up = UP[drawnRoute] === to; if (to !== "progress") state.statsTab = "all";
+  if (to !== "cycle") { cycSaveEdit(); state.cycDay = null; state.cycMonth = null; }
+  render(); window.scrollTo(0, up ? leftAt[to] || 0 : 0); keepAwake(); if (edited) dropBlank(edited);
   if (state.weighFor) { const a = state.weighFor; state.weighFor = null; if (route() === "progress") bwOpen(a); } });
-let rsT; window.addEventListener("resize", () => { clearTimeout(rsT); rsT = setTimeout(() => { if (route() === "progress") render(); }, 200); });
+let rsT; window.addEventListener("resize", () => { clearTimeout(rsT); rsT = setTimeout(() => { if (CHARTED.includes(route())) render(); }, 200); });
 window.addEventListener("pagehide", () => Store.flushAll());
 
 function handleJoin(hid, who) {
@@ -2381,11 +2853,12 @@ Store.init().then(() => {
 });
 // Updates download in the background (see sw.js), checked for whenever the app comes back to the
 // screen. Once a new version is ready the app reloads itself at a quiet moment, never mid-tap, while
-// typing, or with a sheet, the number pad or an old workout open, and comes back to the same spot.
+// typing, or with a sheet, the number pad, an old workout or unsaved period dates open, and comes back
+// to the same spot.
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   const hadSW = !!navigator.serviceWorker.controller; let waitT = 0;
   const swap = () => {
-    if (state.pad || !$("#sheet").hidden || typing() || route() === "edit" || Date.now() - lastTap < 4000) return;
+    if (state.pad || !$("#sheet").hidden || typing() || route() === "edit" || (route() === "cycle" && (state.cycEdit || state.cycNew)) || Date.now() - lastTap < 4000) return;
     clearInterval(waitT); try { Store.flushAll(); sessionStorage.setItem("spotme.back", JSON.stringify([location.hash, scrollY])); } catch (e) {}
     setTimeout(() => location.reload(), 400);
   };
