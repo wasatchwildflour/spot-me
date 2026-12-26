@@ -2,7 +2,7 @@ import { CATS, CAT_ORDER, PLAN_ORDER, LIFT_CATS, SKIPS, ROUTINES, fullKey, EQ, E
 import { firebaseConfig } from "./config.js";
 import { catIcon, CAT_COLORS } from "./cat-icons.js";
 import { readNotes, setLog as notesToLog, nameWords, matchName } from "./notes.js";
-import { dayN, dayS, normCyc, normCycDay, normCycLog, readCycles, tapDay, phaseSpans, MOODS, SYMPTOMS, ENERGY, FLOWS, TIPS, PARTNER } from "./cycle.js";
+import { LEN, LUT, dayN, dayS, normCyc, normCycDay, normCycLog, readCycles, tapDay, phaseSpans, MOODS, SYMPTOMS, ENERGY, FLOWS, TIPS, PARTNER } from "./cycle.js";
 import { fitStrength, PLAIN, PH } from "./strength.js";
 import { px } from "./pixels.js";
 
@@ -80,7 +80,7 @@ const muscles = ex => String(ex.m || "").split(",").map(s => s.trim()).filter(Bo
 const muPills = ex => muscles(ex).map((m, i) => `<span class="pill mu${i ? "" : " main"}">${esc(m)}</span>`).join("");
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + muPills(ex);
 
-const APP_VERSION = 34; // keep in step with CACHE in sw.js
+const APP_VERSION = 35; // keep in step with CACHE in sw.js
 // The Food tab (food log, barcode scanning, plate photos) is switched off for now; the user asked on
 // 2026-12-07. Set this to true to bring it back. Food already logged stays in Firestore and in backups.
 const FOOD_ON = false;
@@ -345,7 +345,7 @@ const Store = {
   },
   mergeCycle() {
     const wait = this.cycWait; if (!wait || !this.cycIn) return; this.cycWait = null;
-    this.setCycle(this.cycle.on ? { p: wait.c.p } : wait.c);
+    this.setCycle(this.cycle.on ? { p: wait.c.p, o: wait.c.o } : wait.c);
     for (const day in wait.log) if (!this.cyclelog[day]) this.setCycDay(day, wait.log[day]);
   },
   create(doc) {
@@ -1242,6 +1242,8 @@ const cycHid = () => !cycMine() && Store.cycle.share === "none";
 const cycNotes = () => cycMine() || Store.cycle.share === "all"; // moods, symptoms and notes show on this phone
 const cycReady = () => Store.mode === "local" ? !Store.failed || Store.cycle.on : Store.cycIn;
 const phName = g => Store.cycle.ov ? { p: "Period", f: "Follicular", o: "Ovulation", l: "Luteal" }[g] : { p: "Period", f: "First half", l: "Second half" }[g];
+// A day's part of the cycle, in words.
+const cyPart = x => x.ov ? "Ovulation day" : x.fert ? "Fertile window" : phName(x.ph);
 let _cy = null, _cyv = "";
 // The dates (see readCycles), worked out again only when something changes or a new day starts.
 function cyc() { const k = Store.ver + "|" + todayStr(); if (_cyv !== k) { _cyv = k; _cy = readCycles(Store.cycle, todayStr()); } return _cy; }
@@ -1252,16 +1254,16 @@ const signed = v => Math.abs(v) < FLAT ? "±0%" : (v > 0 ? "+" : "−") + Math.m
 
 // What the middle of the ring says about a day: [small line, big line, line underneath].
 function cycSay(R, day) {
-  const x = R.at(day), c = Store.cycle, foot = x ? `Cycle day ${x.n}${x.ph ? " · " + phName(x.ph) : ""}` : "";
+  const x = R.at(day), c = Store.cycle, foot = x ? `Cycle day ${x.n}${x.ph && !x.ov ? " · " + cyPart(x) : ""}` : "", best = x && x.set ? "Ovulation" : "Ovulation likely";
   if (!x) return ["Nothing logged", day < R.today ? "Yet" : "Too far", ""];
   if (x.ph === "p") return [x.est ? "Period likely" : "Period", "Day " + x.per, foot];
   // Countdowns are only for today; "in 5 days" would be misread on any other day.
-  if (day !== R.today) return x.ov ? ["Ovulation likely", shortD(noonOf(day)), foot] : ["Cycle day", String(x.n), x.ph ? phName(x.ph) : ""];
+  if (day !== R.today) return x.ov ? [best, shortD(noonOf(day)), foot] : ["Cycle day", String(x.n), x.ph ? cyPart(x) : ""];
   if (R.stale) return ["Last period logged", shortD(noonOf(dayS(R.last.a))), "Add the ones since then"];
   // The other phone isn't told how late a period is.
   if (x.late) return cycMine() ? ["Period late", plural(x.late, "day"), `Cycle day ${x.n}`] : ["Period due", "Any day", ""];
   if (!x.toNext) return ["Period due", "Today", foot];
-  if (x.ov) return ["Ovulation likely", "Today", foot];
+  if (x.ov) return [best, "Today", foot];
   return c.ov && x.toOv > 0 ? ["Ovulation in", plural(x.toOv, "day"), foot] : ["Period in", plural(x.toNext, "day"), foot];
 }
 // The ring: a pixel block for every day of the cycle, day 1 at the top, going clockwise. Days still to come are lighter.
@@ -1270,7 +1272,7 @@ function pxBlock(cx, cy, k, fill, extra = "") { const x = Math.round((cx - k * U
 function cycRing(R, day) {
   const x = R.at(day); if (!x) return "";
   const d = dayN(day), T = dayN(R.today), own = !x.cur && !x.est && R.cycles.find(q => q.a === x.a);
-  const N = Math.min(62, own ? own.len : Math.max(R.len, x.cur ? Math.min(T - x.a + 1, R.len + 12) : 0)), k = N > 44 ? 3 : N > 34 ? 4 : 5, C = 160, rad = 134;
+  const N = Math.min(62, own ? own.len : x.cur ? Math.max(R.now, Math.min(T - x.a + 1, R.now + 12)) : R.len), k = N > 44 ? 3 : N > 34 ? 4 : 5, C = 160, rad = 134;
   let s = "", top = "";
   for (let i = 0; i < N; i++) {
     const q = R.at(x.a + i), at = x.a + i, on = at === d || (i === N - 1 && d > at), ang = i / N * 2 * Math.PI - Math.PI / 2, cx = C + rad * Math.cos(ang), cy = C + rad * Math.sin(ang);
@@ -1291,7 +1293,7 @@ function cycCell(R, k) {
   if (x) {
     if (x.ph === "p") { cls.push(x.est ? "pp" : "p"); say.push(x.est ? "period likely" : "period day " + x.per); }
     else if (x.soon) { cls.push("pp"); say.push("period due"); }
-    else if (x.ov) { cls.push("ov"); say.push("ovulation likely"); }
+    else if (x.ov) { cls.push("ov"); say.push(x.set ? "ovulation day" : "ovulation likely"); }
     else if (x.fert) { cls.push("fe"); say.push("fertile window"); }
   }
   if (k === R.today) { cls.push("today"); say.push("today"); }
@@ -1346,7 +1348,7 @@ function vCycle() {
   h += `<section class="cy" id="cy-cal"><div class="sec-h"><h2 class="pxf">Calendar</h2><button class="btn small" data-act="cy-edit">${ic("edit")}Edit period dates</button></div>
   <div class="pxb"><div class="cal-nav"><button class="icon-btn" data-act="cy-mv" data-d="-1" aria-label="Previous month">${ic("backArrow")}</button><b class="pxf">${esc(ymName(ym))}</b><button class="icon-btn" data-act="cy-mv" data-d="1" aria-label="Next month"${ym >= end ? " disabled" : ""}>${ic("chev")}</button></div>${cycMonth(ym, R)}
   <div class="cy-key"><span><i class="cy-d p"></i>Period</span><span><i class="cy-d pp"></i>Likely</span>${c.ov ? `<span><i class="cy-d fe"></i>Fertile</span><span>${px("o", 17)}Ovulation</span>` : ""}<span>${px("bell", 15)}Workout</span>${cycNotes() ? `<span><i class="lg"></i>Logged</span>` : ""}</div></div>${cycLine(R, day)}
-  ${R.lens.length < 3 && !lsGet("spotme.cyTip", false) ? `<div class="pxb cy-tip">${px("f", 40)}<div><p><b>Coming from Flo?</b> Add ${who} past periods here: tap Edit period dates, then the first day of each one. With 3 or more, the dates ahead get a lot better, and workouts from those months count in Strength by phase.</p><button class="btn small ghost" data-act="cy-tipx">Got it</button></div></div>` : ""}</section>`;
+  ${R.lens.length < 3 && !lsGet("spotme.cyTip", false) ? `<div class="pxb cy-tip">${px("f", 40)}<div><p><b>Coming from Flo?</b> Add ${who} past periods here: tap Edit period dates, then the first day of each one. With 3 or more, the dates ahead get a lot better, and workouts from those months count in Strength by phase.${c.ov ? " If Flo has ovulation on a different day, tap that day in the calendar and set it." : ""}</p><button class="btn small ghost" data-act="cy-tipx">Got it</button></div></div>` : ""}</section>`;
   if (mine || cycNotes()) h += cycPast(R) + cycPatterns(R);
   return h + `<p class="meta cy-foot">Dates ahead are estimates from past cycles, and a few days off is normal. Don't use them as birth control.</p>`;
 }
@@ -1373,13 +1375,15 @@ function cycLogCard(day) {
 // The line under the calendar: the chosen day in words, with its workouts and how strong they were.
 function cycLine(R, day) {
   const x = R.at(day), ws = cycLifts()[day] || [], f = ws.length ? cycFit() : null;
-  const say = !x ? "" : x.ph === "p" ? `${x.est ? "Period likely, day" : "Period day"} ${x.per}` : `Cycle day ${x.n}${x.ph ? " · " + phName(x.ph) : ""}${x.fert ? " · Fertile window" : ""}`;
-  return `<div class="cy-line"><div><b>${day === R.today ? "Today" : esc(longD(day))}</b><span class="meta">${esc(say)}</span></div>${ws.map(w => { const q = f && f.days.find(z => z.w === w.id); return `<button class="cy-wo" data-act="see-wo" data-id="${esc(w.id)}">${catIcon(w.focus, 26)}<span>${esc(catTitle(w))}</span>${q ? `<b class="num">${signed(q.v)}</b>` : ""}${ic("chev")}</button>`; }).join("")}</div>`;
+  const say = !x ? "" : x.ph === "p" ? `${x.est ? "Period likely, day" : "Period day"} ${x.per}` : `Cycle day ${x.n}${x.ph ? " · " + cyPart(x) : ""}`;
+  // Any day between two periods can be set as the ovulation day.
+  const can = Store.cycle.ov && x && !x.est && x.ph !== "p" && !R.stale && (x.cur || x.toNext > 4), byHand = can && x.ov && x.set;
+  return `<div class="cy-line"><div class="cy-lh"><span><b>${day === R.today ? "Today" : esc(longD(day))}</b><span class="meta">${esc(say)}</span></span>${can ? `<button class="btn small" data-act="cy-ovset" data-d="${day}" data-k="${byHand ? 0 : 1}">${byHand ? "Use the estimate" : "Set as ovulation day"}</button>` : ""}</div>${ws.map(w => { const q = f && f.days.find(z => z.w === w.id); return `<button class="cy-wo" data-act="see-wo" data-id="${esc(w.id)}">${catIcon(w.focus, 26)}<span>${esc(catTitle(w))}</span>${q ? `<b class="num">${signed(q.v)}</b>` : ""}${ic("chev")}</button>`; }).join("")}</div>`;
 }
 /* Strength through the cycle. A phase is only called the strongest when the workouts really back it up.
-   In simulated logs with no real difference, a score (apart) of 2.4 or more turned up 2% of the time or
-   less. A strong effect (5% either way) took about 12 weeks to be found half the time and 26 weeks to be
-   found nearly always, so "steady" also needs that many workouts, and phases that really are close. */
+   In simulated logs with no real difference, a score (apart) of 2.4 or more turned up 3% of the time or
+   less. A strong effect (5% either way) was found about 2 times in 3 after 12 weeks and nearly always after
+   26, so "steady" also needs that many workouts, and phases that really are close. */
 const CLEAR = 2.4, STEADY = 50;
 function cycStrength(R) {
   const c = Store.cycle, f = cycFit(), name = cycMine() ? "you" : nameOf(CYC), phs = PH.filter(g => c.ov || g !== "o"), days = f ? f.days.filter(q => q.g) : [], P = f ? f.phase : {};
@@ -1400,7 +1404,7 @@ function phaseChart(id, R, days, W) {
   const ys = days.map(q => q.v * 100), hi = Math.max(3, ...ys.map(Math.abs)) * 1.12, ticks = niceTicks(-hi, hi, 4), y0 = ticks[0], y1 = ticks[ticks.length - 1];
   const sx = n => m.l + (n - .5) / len * (W - m.l - m.r), sy = y => m.t + (1 - (y - y0) / (y1 - y0)) * (H - m.t - m.b), edge = n => m.l + n / len * (W - m.l - m.r);
   let s = `<svg class="cv" viewBox="0 0 ${W} ${H}" role="img" aria-label="Strength of each workout by cycle day">`;
-  for (const [g, a, b] of phaseSpans(R.len, R.per, c.ov)) s += `<rect x="${edge(a - 1).toFixed(1)}" y="${m.t}" width="${(edge(b) - edge(a - 1)).toFixed(1)}" height="${H - m.t - m.b}" fill="var(--c${g})" opacity=".13"/>`;
+  for (const [g, a, b] of phaseSpans(R.len, R.per, c.ov, R.win)) s += `<rect x="${edge(a - 1).toFixed(1)}" y="${m.t}" width="${(edge(b) - edge(a - 1)).toFixed(1)}" height="${H - m.t - m.b}" fill="var(--c${g})" opacity=".13"/>`;
   for (const t of ticks) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${sy(t)}" y2="${sy(t)}" stroke="${t ? "var(--line)" : "var(--muted)"}"/><text x="${m.l - 6}" y="${sy(t) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${t > 0 ? "+" : t < 0 ? "−" : ""}${Math.abs(t)}%</text>`;
   for (let n = 1; n <= len - 3; n += 7) s += `<text x="${sx(n)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--muted)">Day ${n}</text>`;
   s += `<line class="xh" x1="0" x2="0" y1="${m.t}" y2="${H - m.b}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/>`;
@@ -1444,6 +1448,18 @@ const cycDiff = (n, o) => { const p = {}; for (const k in n) if (n[k] && !o[k]) 
 function cycSet(p, msg) {
   if (!Object.keys(p).length) return; const was = Store.cycle.p, back = {}; for (const k in p) back[k] = was[k] ? 1 : 0;
   Store.setCycle({ p }); toast(msg, () => { Store.setCycle({ p: back }); toast("Undone"); });
+}
+// Sets which day ovulation was in the cycle that day is in, or goes back to the estimate. One day per cycle.
+function cycOvSet(day, on) {
+  const R = cyc(), c = Store.cycle, x = R.at(day), q = x && R.cycles.find(z => z.a === x.a); if (!q || x.est) return;
+  const o = {}, back = {}, ch = { o };
+  for (const k in c.o) if (dayN(k) >= q.a && dayN(k) < q.a + (q.len || 60)) o[k] = 0;
+  if (on) o[day] = 1; for (const k in o) back[k] = c.o[k] ? 1 : 0;
+  // It also says how long a cycle usually is, until there's history. A length somebody picked stays.
+  const len = Math.min(45, Math.max(18, dayN(day) - q.a + LUT + 1));
+  if (x.cur && R.lens.length < 3 && (c.len === LEN || (q.o != null && c.len === R.now))) ch.len = on ? len : LEN;
+  const was = { o: back, len: c.len }; Store.setCycle(ch);
+  toast(on ? `Ovulation set to ${shortD(noonOf(day))}` : "Back to the estimate", () => { Store.setCycle(was); toast("Undone"); });
 }
 // Only the days changed here are saved, so a change made on the other phone in the meantime stays.
 function cycSaveEdit() { const d = state.cycEdit; state.cycEdit = null; if (d) cycSet(cycDiff(d, state.cycWas), "Period dates saved"); }
@@ -2623,6 +2639,7 @@ document.addEventListener("click", ev => {
     case "cy-today": state.cycDay = null; state.cycMonth = null; render(); break;
     case "cy-mv": state.cycMonth = (state.cycMonth || ymOf(cycDay())) + +b.dataset.d; render(); break;
     case "cy-do": cycDo(b.dataset.k, b.dataset.d); break;
+    case "cy-ovset": cycOvSet(b.dataset.d, b.dataset.k === "1"); break;
     case "cy-start": { const d = $("#cy-last").value, len = +$("#cy-len").value, per = +$("#cy-per").value, ov = $("#cy-ov").checked; if (!d || d > todayStr()) { toast(d ? "Pick a day up to today." : "Pick the first day of the last period."); break; }
       if (dayN(todayStr()) - dayN(d) > 90) { toast("Pick a period from the last 3 months."); break; }
       Store.setCycle({ on: true, len, per, ov, share: (state.cycNew && state.cycNew.share) || Store.cycle.share, p: tapDay({}, d, per, todayStr()) }); state.cycNew = null; state.cycDay = null; render(); window.scrollTo(0, 0); break; }
@@ -2761,7 +2778,7 @@ document.addEventListener("change", async ev => {
       // Weigh-ins: only days not already logged here.
       const bd = normBody(data.body); let nb = 0; for (const a of ["a", "b"]) for (const day in bd[a]) if (!(Store.body[a] || {})[day]) { Store.setBody(a, day, bd[a][day]); nb++; }
       // Cycle: period days and daily notes that aren't here yet.
-      const cy = normCyc(data.cycle), cl = normCycLog(data.cyclelog); if (cy.on) { const p = {}; for (const k in cy.p) if (!Store.cycle.p[k]) p[k] = 1; Store.setCycle(Store.cycle.on ? { p } : { ...cy, p }); if (cycNotes()) for (const k in cl) if (!Store.cyclelog[k]) Store.setCycDay(k, cl[k]); }
+      const cy = normCyc(data.cycle), cl = normCycLog(data.cyclelog); if (cy.on) { const p = {}, o = {}; for (const k in cy.p) if (!Store.cycle.p[k]) p[k] = 1; for (const k in cy.o) if (!Store.cycle.o[k]) o[k] = 1; Store.setCycle(Store.cycle.on ? { p, o } : { ...cy, p, o }); if (cycNotes()) for (const k in cl) if (!Store.cyclelog[k]) Store.setCycDay(k, cl[k]); }
       // Food: entries not already in the log, and saved foods not already saved.
       let nf = 0; const fd = isObj(data.food) ? data.food : {};
       for (const m in fd) { if (!/^\d{4}-\d\d$/.test(m)) continue; const d = normFood(fd[m]); for (const a of ["a", "b"]) for (const id in d[a]) { const e = d[a][id], em = e.d.slice(0, 7); if (!okId(id) || (Store.food[em] && Store.food[em][a][id])) continue; Store.watchFood(em); Store.addFood(a, id, e); nf++; } }

@@ -699,6 +699,7 @@ button.ov:active{background:var(--sunk)}
 .cy-key{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:.82rem;color:var(--muted);border-top:1px solid var(--line);margin-top:12px;padding-top:10px} .cy-key>span{display:inline-flex;align-items:center;gap:6px}
 .cy-key .cy-d{display:inline-block;width:16px;height:16px} .cy-key .cy-d::before{clip-path:none} .cy-key .lg{width:6px;height:6px;background:var(--ink)}
 .cy-line{display:flex;flex-direction:column;gap:8px} .cy-line .meta{display:block}
+.cy-lh{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}
 .cy-wo{border:1px solid var(--line);background:var(--surface);border-radius:var(--r10);min-height:50px;padding:6px 12px;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:10px;align-items:center;text-align:left;font-weight:600} .cy-wo>svg.i{color:var(--muted)}
 .cy-months{display:flex;flex-direction:column;gap:20px}
 .cy-bar .wrap{flex-wrap:wrap} .cy-bar p{flex:1 0 100%;margin:0;font-size:.88rem;line-height:1.3} .cy-bar .pxbtn{min-height:46px} .cy-bar .pxbtn:last-child{flex:1}

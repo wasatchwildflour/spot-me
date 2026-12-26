@@ -7,16 +7,16 @@ export const dayS = n => new Date(n * 864e5).toISOString().slice(0, 10);
 export const okDay = s => typeof s === "string" && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s);
 const num = (v, lo, hi, d) => { const n = Math.round(+v); return v != null && v !== "" && n >= lo && n <= hi ? n : d; };
 
-/* meta/cycle: { on, len, per, ov, share, p: { "YYYY-MM-DD": 1 } }. p holds the period days; a 0 is a day
+/* meta/cycle: { on, len, per, ov, share, p: { "YYYY-MM-DD": 1 }, o: { "YYYY-MM-DD": 1 } }. p holds the
+   period days and o the ovulation days set by hand (another app or a test may know better); a 0 is a day
    that was taken off again. len and per are the usual cycle and period, used until there's history.
    ov: false hides ovulation and fertile days. share is what the other phone shows: "dates" (cycle and
    strength, no moods, symptoms or notes), "all" or "none". */
 export const LEN = 28, PER = 5, LUT = 14;
+const dayMap = v => { const out = {}; for (const k in (v && typeof v === "object" ? v : {})) if (okDay(k) && v[k]) out[k] = 1; return out; };
 export function normCyc(d) {
   d = d && typeof d === "object" ? d : {};
-  const out = { on: !!d.on, len: num(d.len, 15, 60, LEN), per: num(d.per, 1, 12, PER), ov: d.ov !== false, share: ["all", "none"].includes(d.share) ? d.share : "dates", p: {} };
-  for (const k in (d.p && typeof d.p === "object" ? d.p : {})) if (okDay(k) && d.p[k]) out.p[k] = 1;
-  return out;
+  return { on: !!d.on, len: num(d.len, 15, 60, LEN), per: num(d.per, 1, 12, PER), ov: d.ov !== false, share: ["all", "none"].includes(d.share) ? d.share : "dates", p: dayMap(d.p), o: dayMap(d.o) };
 }
 /* meta/cyclelog: { "YYYY-MM-DD": { f: flow 1-3, e: energy 1-3, m: [moods], s: [symptoms], n: note, t } }.
    Kept apart from the dates, so a phone it isn't shared with never loads it. */
@@ -35,8 +35,9 @@ const median = l => { const s = l.slice().sort((a, b) => a - b), m = s.length >>
 const JOIN = 3, SOON = 10, AHEAD = 6;
 
 /* Everything the page needs, worked out from the logged period days. c = normCyc(...), today = "YYYY-MM-DD".
-   cycles: one per logged period, oldest first: { a: first day, b: last period day, len } (day numbers; the
-   current one has len null). at(day) describes any day. */
+   cycles: one per logged period, oldest first: { a: first day, b: last period day, len, o: ovulation day set
+   by hand or null } (day numbers; the current one has len null). now: how long this cycle should be. win: how
+   many days before and after ovulation count as fertile. at(day) describes any day. */
 export function readCycles(c, today) {
   const t = dayN(today), runs = [];
   for (const d of Object.keys(c.p).map(dayN).sort((x, y) => x - y)) {
@@ -51,29 +52,38 @@ export function readCycles(c, today) {
   lens = lens.filter(n => n <= mid * 1.5).slice(-6);
   const pers = cycles.filter(x => x.b < t && x.b - x.a < 12).map(x => x.b - x.a + 1).slice(-6);
   const len = Math.round(usual(lens, c.len)), per = Math.min(Math.round(usual(pers, c.per)), len - 8);
-  const last = cycles[cycles.length - 1] || null, due = last ? last.a + len : null;
+  // An ovulation day set by hand counts for the cycle it falls in (the latest one, if there are several).
+  const set = c.ov ? Object.keys(c.o).map(dayN).sort((x, y) => x - y) : [];
+  for (const q of cycles) { const l = set.filter(d => d > q.b && d < q.a + (q.len || 60)); q.o = l.length ? l[l.length - 1] : null; }
+  // The next period comes about two weeks after ovulation, so a day set in this cycle moves that too.
+  const last = cycles[cycles.length - 1] || null, now = last && last.o != null ? last.o - last.a + LUT + 1 : len, due = last ? last.a + now : null;
+  // The fertile days, counted the way Flo does: from five days before ovulation to one day after. With fewer
+  // than three cycles to go on, or lengths that vary a lot, the day itself is less certain, so the window
+  // grows on both sides, up to 14 days.
+  const more = lens.length < 3 ? 3 : Math.min(7, Math.max(0, Math.max(...lens) - Math.min(...lens) - 3)), win = [5 + (more >> 1), 1 + more - (more >> 1)];
   const late = last && t > due ? t - due : 0, stale = late > 45;
   // The cycles ahead. A late period could start any day, so it's shown from today on.
   const next = []; if (last && !stale) for (let i = 0, a = Math.max(due, t); i < AHEAD; i++, a += len) next.push({ a, b: a + per - 1, len });
   const ovOf = (a, b, n) => Math.max(a + n - LUT - 1, b + 2);
-  /* { n: cycle day, ph: phase or null, per: period day or 0, est: only a guess, ov/fert, toOv, toNext, late,
-       soon: it's today and the period could start } */
+  /* { n: cycle day, ph: phase or null, per: period day or 0, est: only a guess, ov/fert, set: ovulation was
+       set by hand, toOv, toNext, late, soon: it's today and the period could start } */
   const at = day => {
     const d = typeof day === "string" ? dayN(day) : day; if (!last || d < cycles[0].a) return null;
     let x = null, est = false, cur = false;
     if (d < last.a) x = cycles.filter(q => q.a <= d).pop();
     else if (stale ? true : d <= t || d < next[0].a) { x = last; cur = true; }
     else { x = next.filter(q => q.a <= d).pop(); est = true; if (d >= next[AHEAD - 1].a + len) return null; }
-    const n = d - x.a + 1, bled = d <= x.b || (!est && !!c.p[dayS(d)]), whole = cur ? len : x.len, o = ovOf(x.a, x.b, whole), end = x.a + whole;
-    const r = { n, est, cur, a: x.a, per: bled ? n : 0, ph: null, ov: false, fert: false, toOv: o - d, toNext: end - d, late: cur ? Math.max(0, d - end) : 0, soon: cur && !stale && d === t && d >= end };
+    const n = d - x.a + 1, bled = d <= x.b || (!est && !!c.p[dayS(d)]), whole = cur ? now : x.len, m = x.o ?? null, o = m ?? ovOf(x.a, x.b, whole), end = x.a + whole;
+    const r = { n, est, cur, a: x.a, per: bled ? n : 0, ph: null, ov: false, fert: false, set: m != null, toOv: o - d, toNext: end - d, late: cur ? Math.max(0, d - end) : 0, soon: cur && !stale && d === t && d >= end };
     // A cycle about twice the usual length is most likely a period that wasn't logged, so past the
     // period itself there's no telling which phase it was. The same goes for a period over a week late.
-    const known = whole <= Math.max(45, len * 1.5) && r.late <= 7;
+    const known = (whole <= Math.max(45, len * 1.5) || (m != null && end - m <= LUT + 4)) && r.late <= 7;
     if (bled) r.ph = "p";
-    else if (known) { r.ph = !c.ov ? (d <= o ? "f" : "l") : d < o - 2 ? "f" : d <= o + 1 ? "o" : "l"; if (c.ov) { r.ov = d === o; r.fert = d >= o - 5 && d <= o; } }
+    else if (known && !c.ov) r.ph = d <= o ? "f" : "l";
+    else if (known) { r.ov = d === o; r.fert = d >= o - win[0] && d <= o + win[1]; r.ph = r.fert ? "o" : d < o ? "f" : "l"; }
     return r;
   };
-  return { cycles, last, len, per, lens, due, late, stale, next, at, today };
+  return { cycles, last, len, now, per, lens, win, due, late, stale, next, at, today };
 }
 
 /* What a tap does when editing dates. A day with no period near it starts one of the usual length;
@@ -88,8 +98,9 @@ export function tapDay(p, day, per, today) {
 }
 
 /* A typical cycle's phases as [phase, first day, last day], for drawing a chart's background. */
-export function phaseSpans(len, per, ov = true) {
-  const o = Math.max(len - LUT, per + 2), all = ov ? [["p", 1, per], ["f", per + 1, o - 3], ["o", Math.max(per + 1, o - 2), o + 1], ["l", o + 2, len]] : [["p", 1, per], ["f", per + 1, o], ["l", o + 1, len]];
+export function phaseSpans(len, per, ov = true, win = [5, 1]) {
+  const o = Math.max(len - LUT, per + 2), a = Math.max(per + 1, o - win[0]), z = Math.min(len, o + win[1]);
+  const all = ov ? [["p", 1, per], ["f", per + 1, a - 1], ["o", a, z], ["l", z + 1, len]] : [["p", 1, per], ["f", per + 1, o], ["l", o + 1, len]];
   return all.filter(([, a, b]) => b >= a);
 }
 

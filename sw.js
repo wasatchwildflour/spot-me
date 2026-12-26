@@ -2,7 +2,7 @@
 // where the gym's signal is weak. A new version downloads in the background as one complete set
 // (old and new files never mix), and the app reloads itself at a quiet moment: see the end of app.js.
 // For a release, bump CACHE here and APP_VERSION in app.js together.
-const CACHE = "spotme-v34", VERSION = CACHE.slice("spotme-v".length);
+const CACHE = "spotme-v35", VERSION = CACHE.slice("spotme-v".length);
 // The Firebase SDK, fonts and other pinned downloads. These carry over from version to version, so the
 // app can still open the shared log when the first start after an update has no signal.
 const LIBS = "spotme-libs";
