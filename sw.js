@@ -2,7 +2,7 @@
 // where the gym's signal is weak. A new version downloads in the background as one complete set
 // (old and new files never mix), and the app reloads itself at a quiet moment: see the end of app.js.
 // For a release, bump CACHE here and APP_VERSION in app.js together.
-const CACHE = "spotme-v33", VERSION = CACHE.slice("spotme-v".length);
+const CACHE = "spotme-v34", VERSION = CACHE.slice("spotme-v".length);
 // The Firebase SDK, fonts and other pinned downloads. These carry over from version to version, so the
 // app can still open the shared log when the first start after an update has no signal.
 const LIBS = "spotme-libs";
@@ -19,8 +19,10 @@ async function getShell() {
   const got = await Promise.all(SHELL.map(p => fetch(new Request(p, { cache: "reload" }))));
   got.forEach((res, i) => { if (!res.ok) throw new Error(SHELL[i] + ": " + res.status); });
   if (!(await got[SHELL.indexOf("app.js")].clone().text()).includes("APP_VERSION = " + VERSION + ";")) throw new Error("app.js isn't version " + VERSION + " yet");
-  // GitHub Pages stamps all the files of one release with the same time.
-  if (location.hostname.endsWith(".github.io") && new Set(got.map(res => res.headers.get("last-modified"))).size > 1) throw new Error("files from two releases");
+  // GitHub Pages stamps the files of one release within seconds of each other (its servers don't all
+  // finish at the same moment). A file left over from the release before is older than that.
+  const at = got.map(res => Date.parse(res.headers.get("last-modified"))).filter(t => t > 0);
+  if (location.hostname.endsWith(".github.io") && Math.max(...at) - Math.min(...at) > 2 * 60e3) throw new Error("files from two releases");
   return got;
 }
 async function saveSdk() {
