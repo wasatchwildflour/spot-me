@@ -74,10 +74,10 @@ function close(a, b) { // the same word, give or take one letter
 const weight = w => LIGHT[w] || 1;
 let book = null, bookFor = null;
 function phrases(list) {
-  if (bookFor === list && book && book.n === list.length) return book;
+  if (bookFor && bookFor.length === list.length && bookFor.every((e, i) => e === list[i])) return book;
   const rows = [], vocab = new Set();
   for (const e of list) for (const p of [e.n.replace(/\(.*?\)/g, ""), ...(ALSO[e.id] || "").split("|")]) { const ws = nameWords(p); if (ws.length) { rows.push({ id: e.id, cat: e.cat, ws }); ws.forEach(w => vocab.add(w)); } }
-  bookFor = list; return (book = { rows, vocab, n: list.length });
+  bookFor = list.slice(); return (book = { rows, vocab });
 }
 // Best guesses for a name, best first: [{ id, s, exact, odd }]. odd: it has a word that isn't in any
 // exercise's name ("belt squat"), so it's only ever a guess. ctx.done: how often each exercise has been

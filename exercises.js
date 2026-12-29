@@ -25,8 +25,8 @@ export const SKIPS = { b: ["chest"] };
 export const ROUTINES = { chest: { where: "home", who: ["a"],
   home: ["bb-bench", "incline-db", "decline-db", "sa-cable-fly", "pushup", "db-fly", "band-press"],
   gym: ["machine-chest", "incline-machine", "high-low-fly", "pec-deck", "low-high-fly", "smith-bench", "cable-fly"] } };
-export const EQ = { barbell: "Barbell", dumbbell: "Dumbbells", machine: "Machine", cable: "Cable", bodyweight: "Bodyweight", band: "Bands", tool: "Accessory", cardio: "Cardio machine" };
-export const EQ_GROUPS = { free: { n: "Free weights", eq: ["barbell", "dumbbell"] }, machine: { n: "Machines", eq: ["machine"] }, cable: { n: "Cables", eq: ["cable"] }, bodyweight: { n: "Bodyweight", eq: ["bodyweight", "band", "tool"] }, cardio: { n: "Cardio machines", eq: ["cardio"] } };
+export const EQ = { barbell: "Barbell", dumbbell: "Dumbbells", machine: "Machine", cable: "Cable", bodyweight: "Bodyweight", band: "Bands", tool: "Accessory", other: "Other", cardio: "Cardio machine" };
+export const EQ_GROUPS = { free: { n: "Free weights", eq: ["barbell", "dumbbell", "other"] }, machine: { n: "Machines", eq: ["machine"] }, cable: { n: "Cables", eq: ["cable"] }, bodyweight: { n: "Bodyweight", eq: ["bodyweight", "band", "tool"] }, cardio: { n: "Cardio machines", eq: ["cardio"] } };
 
 /* Home gym (from photos, Dec 2026): power rack with a multi-grip pull-up bar, safety arms and a
    plate-loaded single-cable pulley (high and low); Olympic barbell, standard bar, EZ curl bar and
