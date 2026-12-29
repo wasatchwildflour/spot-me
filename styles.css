@@ -258,7 +258,10 @@ main.resting .actionbar{bottom:calc(var(--tabs) + var(--sab) + 64px + var(--vvga
 /* history */
 .hist{display:flex;flex-direction:column;gap:8px}
 .h-item{background:var(--surface);border:1px solid var(--line);border-radius:var(--r10)}
-.h-sum{width:100%;border:0;background:transparent;text-align:left;padding:12px;display:grid;grid-template-columns:44px 1fr auto;gap:10px;align-items:center}
+.h-sum{width:100%;border:0;background:transparent;text-align:left;padding:12px;display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;align-items:center}
+.h-main{display:flex;flex-direction:column;gap:6px;min-width:0}
+.h-top{display:flex;align-items:center;flex-wrap:wrap;gap:3px 8px} .h-dur{margin-left:auto}
+.h-who{display:flex;align-items:center;gap:7px;font-size:.88rem;line-height:1.3;color:var(--muted)} .h-who b{color:var(--ink)}
 .h-date{display:flex;flex-direction:column;align-items:center;line-height:1}
 .h-date b{font-family:var(--display);font-size:1.7rem}
 .h-date span{font-size:.68rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
@@ -624,7 +627,15 @@ button.ov:active{background:var(--sunk)}
 .mv-r{display:flex;align-items:center;gap:10px} .mv-r .chg{min-width:46px;justify-content:flex-end}
 .mv .best{font-family:var(--display);font-size:1.2rem;white-space:nowrap}
 .g-b .mv+.mv{border-top:1px solid var(--line)}
-.g-days{border-top:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:8px}
+.g-days{border-top:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:8px} .g-days p{margin:0}
+/* total weight lifted: a row per workout, a column per person */
+.lifted{display:flex;flex-direction:column;--c:92px} .lifted.wide{--c:104px}
+.lf-r{width:100%;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;display:grid;grid-template-columns:minmax(0,1fr) repeat(var(--n),var(--c)) 18px;gap:8px;align-items:center;padding:8px 0;min-height:52px}
+.lf-r b,.lf-r .meta{display:block} .lf-r>svg.i{color:var(--muted);width:18px;height:18px} button.lf-r:active{background:var(--sunk)}
+.lf-n{text-align:right;white-space:nowrap;line-height:1.25;min-width:0} .lf-n b{font-family:var(--display);font-size:1.2rem;line-height:1.1}
+.lf-h{border-top:0;min-height:0;padding:0 0 8px;font-size:.9rem;font-weight:700} .lf-h .lf-n{display:flex;align-items:center;justify-content:flex-end;gap:6px}
+.lf-sum .lf-n b{font-size:1.3rem}
+.lifted>.btn{margin-top:4px}
 .mus{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:9px 12px;align-items:center;font-size:.92rem}
 .mus .bar{height:12px;border-radius:0 4px 4px 0;background:var(--sunk);overflow:hidden} .mus .bar i{display:block;height:100%;border-radius:0 4px 4px 0;min-width:3px}
 .mus b{text-align:right} .mus .none{grid-column:1/-1}
@@ -730,4 +741,4 @@ main:has(.cy-bar){padding-bottom:calc(var(--tabs) + var(--sab) + 146px + max(0px
 .tabs a[aria-current="page"][data-tab="cycle"] svg.i{color:var(--pc-cycle)} .tabs .live.due{background:var(--cp)}
 .toast button{pointer-events:auto;border:0;background:transparent;color:inherit;font-weight:700;text-decoration:underline;padding:10px 12px;margin:-10px -12px -10px 6px}
 /* the narrowest phones (display zoom) */
-@media (max-width:359px){.cy-phs .nm i{display:none} .cy-c{font-size:.76rem} .cy-b{font-size:2.9rem} .tiles b{font-size:1.2rem} .cal-t{font-size:.56rem}}
+@media (max-width:359px){.lifted{--c:76px} .lifted.wide{--c:88px} .lf-sum .lf-n b{font-size:1.1rem} .lf-r{grid-template-columns:minmax(0,1fr) repeat(var(--n),var(--c)) 14px;gap:6px} .lf-n b{font-size:1.05rem} .cy-phs .nm i{display:none} .cy-c{font-size:.76rem} .cy-b{font-size:2.9rem} .tiles b{font-size:1.2rem} .cal-t{font-size:.56rem}}

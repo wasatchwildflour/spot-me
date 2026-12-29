@@ -83,7 +83,7 @@ const muscles = ex => String(ex.m || "").split(",").map(s => s.trim()).filter(Bo
 const muPills = ex => muscles(ex).map((m, i) => `<span class="pill mu${i ? "" : " main"}">${esc(m)}</span>`).join("");
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + muPills(ex);
 
-const APP_VERSION = 36; // keep in step with CACHE in sw.js
+const APP_VERSION = 37; // keep in step with CACHE in sw.js
 // The Food tab (food log, barcode scanning, plate photos) is switched off for now; the user asked on
 // 2026-12-07. Set this to true to bring it back. Food already logged stays in Firestore and in backups.
 const FOOD_ON = false;
@@ -567,7 +567,9 @@ function suggest(a, ex, excludeId) {
   if (hitAll) return { w: next, u, tgt, last, tip: `${atTop.length === lp.sets.length ? `Hit ${t.hi}+ every set` : `Hit ${t.hi}+ at ${fmtU(top, u)} ${ul}`}. Go up to ${fmtU(next, u)} ${ul}.` };
   return { w: top, u, tgt, last, tip: atTop.some(s => +s.r < t.lo) ? `Stay at ${fmtU(top, u)} ${ul} and own the range.` : `Stay at ${fmtU(top, u)} ${ul}, one more rep per set.` };
 }
-const volume = (w, a) => { let v = 0, n = 0; for (const [, e] of exList(w)) for (const s of workSets(e, a)) { if (!EXM[e.id].cardio) v += (+s.w || 0) * (+s.r || 0); n++; } return { v, n }; };
+// A person's working sets in one workout: n, how many, and v, the weight lifted in lb (weight × reps, added up).
+// Holds and carries are timed, so they have no reps to count.
+const volume = (w, a) => { let v = 0, n = 0; for (const [, e] of exList(w)) { const ex = EXM[e.id]; for (const s of workSets(e, a)) { if (!ex.cardio && !ex.time) v += (+s.w || 0) * (+s.r || 0); n++; } } return { v, n }; };
 // Active time: wall time minus any paused stretches.
 const durOf = w => { const end = w.finishedAt || Date.now(); return end - w.startedAt - (w.pausedMs || 0) - (w.pausedAt ? end - w.pausedAt : 0); };
 const elapsedAttrs = w => `data-elapsed="${w.startedAt + (w.pausedMs || 0)}"${w.pausedAt ? ` data-paused="${w.pausedAt}"` : ""}`;
@@ -683,7 +685,7 @@ const alternatives = (id, exclude, where) => { const ex = EXM[id], gym = where !
 /* ================= App state & routing ================= */
 const savedRest = lsGet("spotme.rest", null);
 const state = { view: lsGet("spotme.me", "a"), plan: lsGet("spotme.plan", null), openHist: null, editId: null, confirmDel: null, confirmDiscard: false, confirmRm: null, confirmFinish: false, libQ: "", libC: "", libE: "", progEx: lsGet("spotme.progEx", null), showTable: false, rest: savedRest && savedRest.end > Date.now() - 120000 ? savedRest : null, bFilter: "all", histMode: lsGet("spotme.histMode", "cal"), calMonth: null, calDay: null,
-  pad: null, statsTab: "all", statsWho: null, statsOpen: null, cycDay: null, cycMonth: null, cycEdit: null, cycWas: null, cycNew: null, cycFrom: 0, cycAll: false, bwOpen: {}, bwDel: null, foodWho: null, foodDay: null, foodAll: false };
+  pad: null, statsTab: "all", statsWho: null, statsOpen: null, liftAll: null, cycDay: null, cycMonth: null, cycEdit: null, cycWas: null, cycNew: null, cycFrom: 0, cycAll: false, bwOpen: {}, bwDel: null, foodWho: null, foodDay: null, foodAll: false };
 if (state.plan) { const items = okIds({ ids: state.plan.items || [] }); if (CATS[state.plan.cat] && items.length) state.plan.items = items; else state.plan = null; } // an exercise may have been removed since
 const savePlan = () => lsSet("spotme.plan", state.plan);
 const ROUTES = ["train", "plan", "workout", "edit", ...(FOOD_ON ? ["food"] : []), "badges", "history", "progress", "person", "move", "cycle", "library"];
@@ -1064,10 +1066,11 @@ function vHistory() {
 }
 function histItem(w, open) {
   const d = new Date(w.startedAt), ath = whoOf(w);
-  let h = `<div class="h-item"><button class="h-sum" data-act="hist" data-id="${esc(w.id)}" aria-expanded="${open}"><span class="h-date"><b class="num">${d.getDate()}</b><span>${d.toLocaleDateString(undefined, { weekday: "short" })}</span></span><span><b class="h-t">${catIcon(w.focus, 24)}${esc(catTitle(w))}</b>${w.where === "home" ? ` <span class="pill">${mi("home")}Home</span>` : ""}<br><span class="meta num">${fmtDur(durOf(w))} · ${ath.map(a => { const c = calOf(w, a); return esc(nameOf(a)) + " " + (w.focus === "cardio" ? cardioMins(w, a) + " min" : volume(w, a).n + (volume(w, a).n === 1 ? " set" : " sets")) + (c ? ", " + fmtN(c) + " cal" : ""); }).join(" · ")}</span></span><span>${ath.map(a => `${av(a)}`).join(" ")}</span></button>`;
+  const line = a => { const v = volume(w, a), c = calOf(w, a); return [v.v ? `<b>${fmtN(v.v)} lb</b>` : "", w.focus === "cardio" ? cardioMins(w, a) + " min" : plural(v.n, "set"), c ? fmtN(c) + " cal" : ""].filter(Boolean).join(" · "); };
+  let h = `<div class="h-item"><button class="h-sum" data-act="hist" data-id="${esc(w.id)}" aria-expanded="${open}"><span class="h-date"><b class="num">${d.getDate()}</b><span>${d.toLocaleDateString(undefined, { weekday: "short" })}</span></span><span class="h-main"><span class="h-top"><b class="h-t">${catIcon(w.focus, 24)}${esc(catTitle(w))}</b>${w.where === "home" ? `<span class="pill">${mi("home")}Home</span>` : ""}<span class="meta num h-dur">${fmtDur(durOf(w))}</span></span>${ath.map(a => `<span class="h-who">${av(a, 20)}<span class="sr-only">${esc(nameOf(a))}: </span><span class="num">${line(a)}</span></span>`).join("")}</span></button>`;
   if (open) {
-    const did = didIn(w);
-    h += `<div class="h-body">` + exList(w).map(([, e]) => { const ex = EXM[e.id]; const rows = ath.map(a => { const s = workSets(e, a); return s.length ? `<div>${av(a)}<span class="num">${s.map(x => esc(fmtSet(ex, x))).join(", ")}</span></div>` : ""; }).join(""); return rows || e.note ? `<div class="h-ex"><b>${esc(ex.n)}</b>${rows}${e.note ? `<div><i>${esc(e.note)}</i></div>` : ""}</div>` : ""; }).join("") +
+    const did = didIn(w), tot = ath.map(a => { const v = volume(w, a).v; return v ? `<div>${av(a)}<span class="num">${fmtN(v)} lb · ${fmtN(v / LB)} kg</span></div>` : ""; }).join("");
+    h += `<div class="h-body">` + exList(w).map(([, e]) => { const ex = EXM[e.id]; const rows = ath.map(a => { const s = workSets(e, a); return s.length ? `<div>${av(a)}<span class="num">${s.map(x => esc(fmtSet(ex, x))).join(", ")}</span></div>` : ""; }).join(""); return rows || e.note ? `<div class="h-ex"><b>${esc(ex.n)}</b>${rows}${e.note ? `<div><i>${esc(e.note)}</i></div>` : ""}</div>` : ""; }).join("") + (tot ? `<div class="h-ex h-tot"><b>Total weight lifted</b>${tot}</div>` : "") +
       `<div class="row"><button class="btn small" data-act="edit" data-id="${esc(w.id)}">${ic("edit")}Edit</button><button class="btn small" data-act="repeat" data-id="${esc(w.id)}">${ic("repeat")}Repeat</button>${did.length && !(mineOf(w) && !mineOf(w).off && okIds(mineOf(w)).join() === did.join()) ? `<button class="btn small" data-act="rt-hist" data-id="${esc(w.id)}">${ic("save")}Save as my workout</button>` : ""}${state.confirmDel === w.id ? `<button class="btn small danger" data-act="del-yes" data-id="${esc(w.id)}">${ic("trash")}Delete for good</button><button class="btn small ghost" data-act="del-no">Keep</button>` : `<button class="btn small ghost danger" data-act="del" data-id="${esc(w.id)}">${ic("trash")}Delete</button>`}</div></div>`;
   }
   return h + `</div>`;
@@ -1223,6 +1226,31 @@ function moveRow(a, id) {
   const right = n < 2 ? `<span class="meta">Once</span>` : `${spark(r.map(x => [x.w.startedAt, x.y / f.y]), 62, 30, `var(--${a})`, .1)}${ex.cardio ? `<span class="chg">${n}×</span>` : alike ? chg(l.y / f.y - 1) : ""}`;
   return `<button class="mv" data-act="prog-of" data-id="${id}"><span><b>${esc(ex.n)}</b><span class="meta num">${esc(lastTxt(ex, l.s))} · ${esc(shortD(l.w.startedAt))}</span></span><span class="mv-r">${right}</span>${ic("chev")}</button>`;
 }
+/* What each person lifted, workout by workout: a column for everyone who has any, newest first, with it all added up
+   on top. Each row is { w, sub, v: { a, b } }, where v is null for someone who wasn't there; one marked other is left
+   out of the total. u is what's counted: lb, or reps, seconds or minutes for what has no weight. */
+const LIFTED = { lb: "Total weight lifted", reps: "Total reps", sec: "Total time", min: "Total minutes" };
+const lifted = (v, u) => v == null ? `<span class="meta">–</span>` : u === "min" ? `<b class="num">${fmtN(v)} min</b>` : u === "sec" ? `<b class="num">${restTxt(v)}</b>` : u === "reps" ? `<b class="num">${plural(v, "rep")}</b>`
+  : v ? `<b class="num">${fmtN(v)} lb</b><span class="meta num">${fmtN(v / LB)} kg</span>` : `<span class="meta">Body weight</span>`;
+const liftDay = w => { const d = new Date(w.startedAt); return d.toLocaleDateString(undefined, { weekday: "short" }) + (d.getFullYear() !== new Date().getFullYear() ? " " + d.getFullYear() : ""); };
+function liftedList(key, rows, u, kind) {
+  const who = ["a", "b"].filter(a => rows.some(r => r.v[a] != null)), all = state.liftAll === key, main = rows.filter(r => !r.other);
+  const cells = f => who.map(a => `<span class="lf-n"><span class="sr-only">${esc(nameOf(a))}: </span>${lifted(f(a), u)}</span>`).join("");
+  const sum = a => main.reduce((s, r) => r.v[a] == null ? s : (s || 0) + r.v[a], null);
+  const wide = main.length > 1 && who.some(a => sum(a) >= 1e6); // seven figures need a bit more room
+  return `<div class="lifted${wide ? " wide" : ""}" style="--n:${who.length}"><div class="lf-r lf-h" aria-hidden="true"><span></span>${who.map(a => `<span class="lf-n">${av(a, 20)}${esc(nameOf(a))}</span>`).join("")}<span></span></div>
+  ${main.length > 1 ? `<div class="lf-r lf-sum"><span><b>All time</b><span class="meta">${main.length} ${kind && main.length < rows.length ? esc(kind) + " " : ""}workouts</span></span>${cells(sum)}<span></span></div>` : ""}
+  ${(all ? rows : rows.slice(0, 5)).map(r => `<button class="lf-r" data-act="see-wo" data-id="${esc(r.w.id)}"><span><b>${esc(shortD(r.w.startedAt))}</b><span class="meta">${esc(r.sub)}</span></span>${cells(a => r.v[a])}${ic("chev")}</button>`).join("")}
+  ${rows.length > 5 ? `<button class="btn small ghost" data-act="lift-all" data-k="${esc(key)}" aria-expanded="${all}">${all ? "Show fewer" : `Show all ${rows.length} workouts`}</button>` : ""}</div>`;
+}
+// One kind of workout: every workout with a move of that kind in it, by either of you. The weight is for the whole
+// workout, the same as in History; one of another kind (say full body) says so and isn't in the total.
+function kindLifted(c) {
+  const cardio = c === "cardio", mine = (w, a) => exList(w).some(([, e]) => EXM[e.id].cat === c && workSets(e, a).length);
+  const rows = sorted().filter(w => w.finishedAt && ["a", "b"].some(a => mine(w, a))).map(w => ({ w, other: !cardio && w.focus !== c, sub: liftDay(w) + (catTitle(w) === CATS[c].n ? "" : " · " + catTitle(w)),
+    v: Object.fromEntries(["a", "b"].map(a => [a, cardio ? cardioMins(w, a) || null : volume(w, a).n ? volume(w, a).v : null])) }));
+  return `<div class="g-days"><span class="label">${LIFTED[cardio ? "min" : "lb"]}</span>${liftedList("k-" + c, rows, cardio ? "min" : "lb", CAT_S[c])}<p class="meta">${cardio ? "" : `Weight × reps for the whole workout.${rows.some(r => r.v.a === 0 || r.v.b === 0) ? " Your own body weight isn't counted." : ""} `}Tap a workout to see its sets.</p></div>`;
+}
 function vPerson() {
   const a = statsWho(), p = personStats(a), W = chartW(), col = `var(--${a})`;
   let h = `<section><div class="row stat-top"><a class="btn ghost small" href="#progress">${ic("backArrow")}Stats</a><div class="seg" role="group" aria-label="Whose stats">${["a", "b"].map(x => `<button data-act="stats-who" data-a="${x}" aria-pressed="${a === x}">${av(x, 22)}<span class="t">${esc(nameOf(x))}</span></button>`).join("")}</div></div>
@@ -1234,7 +1262,7 @@ function vPerson() {
   h += `<section><div class="sec-h"><h2>${ic("calendar")}Last 4 weeks</h2>${p.was ? `<span class="hint">vs the 4 weeks before</span>` : ""}</div><div class="tiles card">${recentTiles(p).map(([n, v, d, fmt]) => `<span><b class="num">${v}</b><span>${n}</span>${d == null ? "" : `<span class="d num">${d > 0 ? "+" + fmt(d) : d < 0 ? "−" + fmt(-d) : "Same"}</span>`}</span>`).join("")}</div></section>`;
   h += `<section><div class="sec-h"><h2>${ic("dumbbell")}Workouts</h2><span class="hint">Tap one to open it</span></div><div class="grp">${p.groups.map(g => {
     const open = state.statsOpen === g.c;
-    return `<div class="g-item"><button class="g-h" data-act="stats-open" data-c="${g.c}" aria-expanded="${open}">${catIcon(g.c, 40)}<span><b>${esc(CATS[g.c].n)}</b><span class="meta">${plural(g.ws.length, "workout")} · last ${esc(agoText(g.ws[0].startedAt))}</span></span>${g.fit ? chg(g.fit.at(g.fit.to)) : "<span></span>"}<span class="chev">${ic("chev")}</span></button>${open ? `<div class="g-b">${g.moves.map(id => moveRow(a, id)).join("")}<div class="g-days"><span class="label">See the workout</span><div class="chips">${g.ws.slice(0, 6).map(w => `<button class="chip" data-act="see-wo" data-id="${esc(w.id)}">${esc(shortD(w.startedAt))}</button>`).join("")}</div></div></div>` : ""}</div>`;
+    return `<div class="g-item"><button class="g-h" data-act="stats-open" data-c="${g.c}" aria-expanded="${open}">${catIcon(g.c, 40)}<span><b>${esc(CATS[g.c].n)}</b><span class="meta">${plural(g.ws.length, "workout")} · last ${esc(agoText(g.ws[0].startedAt))}</span></span>${g.fit ? chg(g.fit.at(g.fit.to)) : "<span></span>"}<span class="chev">${ic("chev")}</span></button>${open ? `<div class="g-b">${g.moves.map(id => moveRow(a, id)).join("")}${kindLifted(g.c)}</div>` : ""}</div>`;
   }).join("")}</div></section>`;
   const mus = MUSCLES.filter(m => p.sets[m]).sort((x, y) => p.sets[y] - p.sets[x]), none = MUSCLES.filter(m => !p.sets[m] && EX.some(e => muscleOf(e) === m && !skips(a, e.cat))), top = mus.length ? p.sets[mus[0]] : 1;
   h += `<section><div class="sec-h"><h2>${ic("list")}Sets by muscle</h2><span class="hint">Last 4 weeks</span></div><div class="mus card">${mus.map(m => `<span>${esc(m)}</span><span class="bar"><i style="width:${(p.sets[m] / top * 100).toFixed(1)}%;background:${col}"></i></span><b class="num">${p.sets[m]}</b>`).join("")}${none.length ? `<span class="meta none">${mus.length ? "None lately: " + esc(none.join(", ")) + "." : "No lifting in the last 4 weeks."}</span>` : ""}</div></section>`;
@@ -1263,6 +1291,10 @@ function vMove() {
   <div class="chart" id="c1"><div class="legend">${series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div>${lineChart("c1", series, W, v => fmtN(v), { tip: p => fmtSet(ex, p.s) })}</div>`;
   if (state.showTable) h += `<div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Who</th><th>Best set</th><th>${ex.cardio ? "Min" : usesReps ? "Reps" : ex.time ? "Sec" : "Est. 1RM" + (kg ? " kg" : "")}</th></tr></thead><tbody>${series.flatMap(s => s.pts.map(p => ({ ...p, who: s.name }))).sort((x, y) => y.x - x.x).map(p => `<tr><td>${new Date(p.x).toLocaleDateString()}</td><td>${esc(p.who)}</td><td>${esc(fmtSet(ex, p.s))}</td><td>${fmtN(p.y)}</td></tr>`).join("")}</tbody></table></div>`;
   h += `<p class="meta" style="margin:0">${ex.cardio ? "Longest session from each workout." : ex.time || usesReps ? "Best set from each workout." : "Estimated from your best set each workout: weight × (1 + reps ÷ 30). Warm-ups are left out."}</p></section>`;
+  const setsOf = (w, a) => exList(w).filter(([, e]) => e.id === ex.id).flatMap(([, e]) => workSets(e, a)), done = sorted().filter(w => w.finishedAt && ["a", "b"].some(a => setsOf(w, a).length));
+  const lu = ex.cardio ? "min" : ex.time ? "sec" : done.some(w => ["a", "b"].some(a => setsOf(w, a).some(s => +s.w > 0))) ? "lb" : "reps";
+  const rows = done.map(w => ({ w, sub: liftDay(w), v: Object.fromEntries(["a", "b"].map(a => { const l = setsOf(w, a); return [a, l.length ? l.reduce((n, s) => n + (+s.r || 0) * (lu === "lb" ? +s.w || 0 : 1), 0) : null]; })) }));
+  if (rows.length) h += `<section><h3>${ic("dumbbell")}${LIFTED[lu]}</h3><div class="card">${liftedList("m-" + ex.id, rows, lu)}</div><p class="meta" style="margin:0">${lu === "lb" ? `Weight × reps, added up.${ex.bw ? " Your own body weight isn't counted, only what you add." : ""} ` : ""}Tap a workout to see its sets.</p></section>`;
   return h + `<section><h3>${ic("trophy")}Personal records</h3><div class="prs">` + ["a", "b"].map(a => {
     const r = idx()[a][ex.id]; if (!r) return `<div class="wk"><div class="who">${av(a)}<span class="t">${esc(nameOf(a))}</span></div><span class="meta">No sets yet.</span></div>`;
     let heavy = 0; for (const w of sorted()) for (const [, e] of exList(w)) if (e.id === ex.id) for (const s of workSets(e, a)) heavy = Math.max(heavy, +s.w || 0);
@@ -2877,6 +2909,7 @@ document.addEventListener("click", ev => {
     case "prog-of": state.progEx = b.dataset.id; lsSet("spotme.progEx", state.progEx); closeSheet(); go("move"); break;
     case "person": state.statsWho = b.dataset.a; state.statsOpen = null; go("person"); break;
     case "stats-who": state.statsWho = b.dataset.a; render(); break;
+    case "lift-all": state.liftAll = state.liftAll === b.dataset.k ? null : b.dataset.k; render(); break;
     case "stats-open": state.statsOpen = state.statsOpen === b.dataset.c ? null : b.dataset.c; render(); break;
     case "see-wo": { const x = Store.workouts[b.dataset.id]; if (!x) break; showDay(x); go("history"); break; }
     case "reopen": { const x = Store.workouts[b.dataset.id]; if (!x || !x.finishedAt) break;
