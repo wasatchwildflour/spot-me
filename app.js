@@ -9,6 +9,7 @@ import { px } from "./pixels.js";
 
 /* ================= Icons ================= */
 const IC = {
+  search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
   info:'<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
   swap:'<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
   trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
@@ -83,7 +84,7 @@ const muscles = ex => String(ex.m || "").split(",").map(s => s.trim()).filter(Bo
 const muPills = ex => muscles(ex).map((m, i) => `<span class="pill mu${i ? "" : " main"}">${esc(m)}</span>`).join("");
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + muPills(ex);
 
-const APP_VERSION = 37; // keep in step with CACHE in sw.js
+const APP_VERSION = 38; // keep in step with CACHE in sw.js
 // The Food tab (food log, barcode scanning, plate photos) is switched off for now; the user asked on
 // 2026-12-07. Set this to true to bring it back. Food already logged stays in Firestore and in backups.
 const FOOD_ON = false;
@@ -101,6 +102,8 @@ function same(a, b) {
   const ka = Object.keys(a).filter(k => a[k] !== undefined), kb = Object.keys(b).filter(k => b[k] !== undefined);
   return ka.length === kb.length && ka.every(k => same(a[k], b[k]));
 }
+// The same parts of `from` that `shape` has, as they are now.
+function pick(shape, from) { const out = {}; for (const k in shape) out[k] = isObj(shape[k]) && isObj(from && from[k]) ? pick(shape[k], from[k]) : clone(from && from[k] !== undefined ? from[k] : shape[k]); return out; }
 function diff(n, o) { const out = {}; for (const k in n) { if (isObj(n[k]) && isObj(o && o[k])) { const d = diff(n[k], o[k]); if (Object.keys(d).length) out[k] = d; } else if (!same(n[k], o && o[k])) out[k] = n[k]; } return out; }
 const DAY = 864e5;
 const dstr = ms => { const d = new Date(ms); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
@@ -179,7 +182,7 @@ const FB = "https://www.gstatic.com/firebasejs/10.12.2/";
 const Store = {
   mode: "connecting", workouts: {}, settings: defaultSettings(), body: { a: {}, b: {} }, ver: 0, hid: lsGet("spotme.hid", null),
   food: {}, foods: {}, foodWant: new Set(), foodOn: new Set(), foodLoaded: {},
-  pending: {}, timers: {}, unsubs: [], F: null, db: null, authed: false, pendingWrites: false, fromCache: false, offline: false, err: null, loaded: false,
+  pending: {}, sending: {}, flying: {}, tries: {}, born: {}, copied: !!lsGet("spotme.unsent", null), timers: {}, unsubs: [], F: null, db: null, authed: false, pendingWrites: false, fromCache: false, offline: false, err: null, loaded: false,
   bodyIn: false, bodyWait: null, setWait: null, retry: 0,
   cycle: normCyc(), cyclelog: {}, cycIn: false, cycWait: null, cycOff: null,
   moves: normMoves(lsGet("spotme.moves", null)), movUp: [].concat((lsGet("spotme.moves", null) || {}).up || []).map(String), movIn: false, movBad: false,
@@ -215,23 +218,33 @@ const Store = {
     for (const m in (isObj(saved.food) ? saved.food : {})) this.food[m] = normFood(saved.food[m]);
     this.bump();
   },
-  // The shared log has just loaded: send up anything that was only on this phone, then let go of that copy.
+  // The shared log has just loaded: anything that was only on this phone goes up (the list this returns), and
+  // this phone lets go of that copy.
   adopt(next) {
-    this.settle();
-    const saved = lsGet("spotme.local", null); if (!isObj(saved)) return;
+    this.settle(); const up = [], left = lsGet("spotme.unsent", null);
+    // Changes the phone hadn't stored when the app was closed. If that workout was finished or deleted on the
+    // other phone since, it stays that way, and sets that are in the log already are never taken out.
+    if (isObj(left) && left.hid === this.hid && isObj(left.docs)) for (const id in left.docs) {
+      const p = left.docs[id], have = next[id], done = l => (Array.isArray(l) ? l : []).filter(s => s && s.d).length; if (!okId(id) || !isObj(p) || (have ? have.finishedAt : !okWorkout(id, p))) continue;
+      if (have) for (const k in p.ex || {}) { const log = (p.ex[k] || {}).log, was = ((have.ex || {})[k] || {}).log || {}; for (const a in log || {}) if (done(log[a]) < done(was[a])) delete log[a]; if (log && !Object.keys(log).length) delete p.ex[k].log; if (!Object.keys(p.ex[k] || {}).length) delete p.ex[k]; }
+      if (have && p.ex && !Object.keys(p.ex).length) delete p.ex;
+      if (Object.keys(p).length) { next[id] = deepMerge(have || { id }, clone(p)); up.push([id, clone(p)]); }
+    }
+    const saved = lsGet("spotme.local", null); if (!isObj(saved)) return up;
     let n = 0;
     for (const id in (isObj(saved.workouts) ? saved.workouts : {})) {
       const w = saved.workouts[id], have = next[id]; if (!okWorkout(id, w) || (have && have.startedAt)) continue;
       // Left open and forgotten: it ended at its last set. One with nothing logged is dropped.
       if (!w.finishedAt && forgotten(w)) { const t = lastDone(w); if (!t) continue; w.finishedAt = t + 60e3; }
       w.id = id; next[id] = have ? deepMerge(w, have) : w; if (w.finishedAt) n++;
-      this.F.setDoc(this.ref("workouts", id), clone(next[id])).catch(e => this.fail(e));
+      up.push([id, clone(next[id])]);
     }
     this.bodyWait = normBody(saved.body); this.mergeBody();
     this.cycWait = isObj(saved.cycle) && saved.cycle.on ? { c: normCyc(saved.cycle), log: normCycLog(saved.cyclelog) } : null; this.mergeCycle();
     const food = isObj(saved.food) && Object.keys(saved.food).length || isObj(saved.foods) && Object.keys(saved.foods).length;
     if (food) lsSet("spotme.local", { ...saved, workouts: {}, body: {}, cycle: null, cyclelog: null }); else try { localStorage.removeItem("spotme.local"); } catch (e) {}
     if (n) toast(`Added ${n} workout${n === 1 ? "" : "s"} saved on this phone to the shared log.`);
+    return up;
   },
   mergeBody() {
     const wait = this.bodyWait; if (!wait || !this.bodyIn) return; this.bodyWait = null;
@@ -239,6 +252,7 @@ const Store = {
   },
   setHousehold(hid) {
     this.flushAll(); // unsaved edits belong to the old log, so send them before switching
+    this.pending = {}; this.sending = {}; this.flying = {}; this.tries = {}; this.born = {};
     this.hid = hid; lsSet("spotme.hid", hid);
     const kept = normMoves(); for (const key of this.movUp) { const [k, id] = key.split("."); if (kept[k] && this.moves[k][id]) kept[k][id] = this.moves[k][id]; }
     this.movIn = this.movBad = false; this.putMoves(kept); // your own exercises stay with their log; only what hasn't gone up yet comes along
@@ -252,17 +266,23 @@ const Store = {
       const first = !this.loaded;
       this.pendingWrites = snap.metadata.hasPendingWrites; this.fromCache = snap.metadata.fromCache; this.offline = snap.metadata.fromCache && !navigator.onLine;
       this.err = null; this.retry = 0;
+      // Changes of ours that show up in the log's own copy are stored.
+      if (Object.keys(this.sending).length) for (const d of snap.docs) if (this.sending[d.id] && !Object.keys(diff(this.sending[d.id], d.data())).length) this.stored(d.id);
       // Most updates only say that a set of ours was saved. Redrawing the page for those could swallow
       // a tap, so it's redrawn only when a workout really changed.
       if (first || snap.docChanges().length) {
         const next = {};
-        snap.docs.forEach(d => { const data = d.data(); data.id = d.id; next[d.id] = this.pending[d.id] ? deepMerge(data, clone(this.pending[d.id])) : data; });
-        if (first) this.adopt(next);
+        snap.docs.forEach(d => { const data = d.data(); data.id = d.id; next[d.id] = this.overlay(d.id, data); });
+        // One just started here may not be in the log's own copy yet.
+        for (const id in this.born) if (!next[id] && this.workouts[id]) next[id] = this.overlay(id, {});
+        const has = new Set(Object.keys(next)), up = first ? this.adopt(next) : [];
         if (first || !same(next, this.workouts)) {
           const was = this.workouts, over = first ? null : Object.keys(was).find(id => !was[id].finishedAt && (was[id].athletes || []).includes(me()) && (!next[id] || next[id].finishedAt));
           if (!first) announceRemoteSets(was, next);
           this.workouts = next; this.loaded = true; this.bump(); if (over) endedElsewhere(was[over], next[over]);
         }
+        for (const [id, p] of up) { if (!has.has(id)) this.born[id] = true; this.pending[id] = p; this.flush(id); }
+        if (first) this.keepCopy();
       }
       renderSync();
     }, err => {
@@ -381,24 +401,50 @@ const Store = {
   create(doc) {
     this.workouts[doc.id] = doc; this.bump();
     if (!this.up) return this.saveLocal();
-    this.F.setDoc(this.ref("workouts", doc.id), clone(doc)).catch(e => this.fail(e));
+    this.born[doc.id] = true; this.pending[doc.id] = clone(doc); this.flush(doc.id);
   },
   patch(id, p, delay) {
     const w = this.workouts[id]; if (!w) return; deepMerge(w, clone(p)); this.ver++;
     if (!this.up) { clearTimeout(this.timers.local); this.timers.local = setTimeout(() => this.settle(), 300); return; }
-    this.pending[id] = deepMerge(this.pending[id] || {}, clone(p));
+    this.pending[id] = deepMerge(this.pending[id] || {}, clone(p)); this.keepCopy();
     clearTimeout(this.timers[id]); this.timers[id] = setTimeout(() => this.flush(id), delay == null ? 600 : delay);
   },
+  // What's on the screen is the shared log plus this phone's own changes until they show up in it. They wait in
+  // `pending` for a moment, so quick taps go up together, and in `sending` from then until they're stored.
+  overlay(id, data) {
+    for (const p of [this.sending[id], this.pending[id]]) if (p) deepMerge(data, clone(p));
+    return data;
+  },
   flush(id) {
-    const p = this.pending[id]; delete this.pending[id];
-    if (!p || !this.workouts[id]) return; // deleted on the other phone meanwhile: don't bring half of it back
-    this.F.setDoc(this.ref("workouts", id), p, { merge: true }).catch(e => this.fail(e));
+    const p = this.pending[id]; delete this.pending[id]; clearTimeout(this.timers[id]); if (!p) return;
+    if (!this.workouts[id]) return this.stored(id); // deleted on the other phone meanwhile: don't bring half of it back
+    this.sending[id] = deepMerge(this.sending[id] || {}, clone(p)); this.flying[id] = (this.flying[id] || 0) + 1;
+    const landed = () => !(this.flying[id] = Math.max(0, this.flying[id] - 1));
+    this.F.setDoc(this.ref("workouts", id), p, { merge: true }).then(() => { if (landed()) this.stored(id); }, e => {
+      const last = landed(), have = this.workouts[id];
+      // iPhones now and then can't store anything for a moment, mostly just after the app comes back to the
+      // screen. Keep the change and try again, with what's on the screen by then if that's newer.
+      if (have && e && e.code === "unavailable") {
+        this.pending[id] = deepMerge(pick(p, have), this.pending[id] || {}); if (last) delete this.sending[id]; this.keepCopy(true);
+        const n = this.tries[id] = (this.tries[id] || 0) + 1; if (n === 4) toast("This phone is having trouble saving. Your changes are kept. Close the app fully and open it again.");
+        clearTimeout(this.timers[id]); this.timers[id] = setTimeout(() => this.flush(id), Math.min(30e3, 500 * 2 ** n)); return;
+      }
+      if (last) this.stored(id); if (have) this.fail(e);
+    });
+  },
+  stored(id) { delete this.sending[id]; delete this.born[id]; if (!this.pending[id]) this.tries[id] = 0; this.keepCopy(); },
+  // A plain copy of the changes that aren't stored yet, in case the app is closed before they are. It's made when
+  // storing fails and when the app goes off the screen, and kept up to date until there's nothing left in it.
+  keepCopy(on) {
+    if (on) this.copied = true; if (!this.copied || !this.up) return; // before the log has loaded, adopt() still has to read it
+    const docs = {}; for (const id of new Set([...Object.keys(this.sending), ...Object.keys(this.pending)])) docs[id] = deepMerge(clone(this.sending[id] || {}), clone(this.pending[id] || {}));
+    if (Object.keys(docs).length) lsSet("spotme.unsent", { hid: this.hid, docs }); else { this.copied = false; try { localStorage.removeItem("spotme.unsent"); } catch (e) {} }
   },
   // Write this phone's own copy now, if that's waiting.
   settle() { if (!this.timers.local) return; clearTimeout(this.timers.local); this.timers.local = 0; this.saveLocal(); },
-  flushAll() { this.settle(); for (const id in this.pending) { clearTimeout(this.timers[id]); this.flush(id); } },
+  flushAll() { this.settle(); for (const id in this.pending) this.flush(id); this.keepCopy(true); },
   remove(id) {
-    delete this.workouts[id]; delete this.pending[id]; clearTimeout(this.timers[id]); this.bump();
+    delete this.workouts[id]; delete this.pending[id]; clearTimeout(this.timers[id]); this.stored(id); this.bump();
     if (!this.up) return this.saveLocal();
     this.F.deleteDoc(this.ref("workouts", id)).catch(e => this.fail(e));
   },
@@ -472,7 +518,10 @@ const activeWorkout = () => { const open = openWorkouts(); return open.find(w =>
 const editWo = () => { const w = state.editId && Store.workouts[state.editId]; return w && w.finishedAt ? w : null; };
 const curWo = () => route() === "edit" ? editWo() : activeWorkout();
 const editable = w => !!w && (!w.finishedAt || w.id === state.editId);
-const exList = w => Object.entries(w.ex || {}).filter(([, v]) => v && !v.removed && EXM[v.id]).sort((a, b) => (a[1].o || 0) - (b[1].o || 0));
+// Taken out by hand, an exercise is out for good (true). Taken out because the moves were changed around it, it had
+// nothing logged (removed is a time then), so a set that still arrives on it from the other phone brings it back.
+const isOut = e => e.removed === true || (!!e.removed && !hasLogged(e));
+const exList = w => Object.entries(w.ex || {}).filter(([, v]) => v && !isOut(v) && EXM[v.id]).sort((a, b) => (a[1].o || 0) - (b[1].o || 0));
 const workSets = (e, a) => ((e.log && e.log[a]) || []).filter(s => s && s.d && !s.wu && +s.r > 0);
 // How good a set is: estimated 1-rep max, or plain reps (seconds, minutes) when there's no weight.
 const metric = (ex, s) => ex.time || ex.cardio ? (+s.r || 0) : (!(+s.w) ? (+s.r || 0) : e1rm(+s.w, +s.r));
@@ -670,13 +719,13 @@ function buildPlan(p) {
 function newPlan(cat, force) {
   const prefs = lsGet("spotme.prefs." + cat, null), rt = ROUTINES[cat];
   // Every focus area; at the gym the preferred gear goes first (see buildPlan).
-  const p = { cat, opts: Object.keys(CATS[cat].opts), eqs: Object.keys(EQ_GROUPS), n: cat === "cardio" ? Math.min(3, (prefs && prefs.n) || 2) : Math.max(3, (prefs && prefs.n) || 5), athletes: (prefs && prefs.athletes) || (rt ? rt.who.slice() : ["a", "b"]), salt: 0, force: force ? [force] : [], where: rt ? (force && !HOME.has(force) ? "gym" : rt.where) : lsGet("spotme.where", "gym") };
+  const p = { at: Date.now(), cat, opts: Object.keys(CATS[cat].opts), eqs: Object.keys(EQ_GROUPS), n: cat === "cardio" ? Math.min(3, (prefs && prefs.n) || 2) : Math.max(3, (prefs && prefs.n) || 5), athletes: (prefs && prefs.athletes) || (rt ? rt.who.slice() : ["a", "b"]), salt: 0, force: force ? [force] : [], where: rt ? (force && !HOME.has(force) ? "gym" : rt.where) : lsGet("spotme.where", "gym") };
   p.items = buildPlan(p); return p;
 }
 // A plan from one of your own workouts: its moves, the way you put them.
 function minePlan(id) {
   const v = Store.moves.w[id], items = okIds(v), cat = typeOf(items);
-  return { cat, mine: id, opts: Object.keys(CATS[cat].opts), eqs: Object.keys(EQ_GROUPS), n: items.length, athletes: v.who.slice(), salt: 0, force: [], where: v.where, items };
+  return { at: Date.now(), cat, mine: id, opts: Object.keys(CATS[cat].opts), eqs: Object.keys(EQ_GROUPS), n: items.length, athletes: v.who.slice(), salt: 0, force: [], where: v.where, items };
 }
 // Swap ideas from the same group: at the gym the preferred gear first, then the same focus
 // area, then the same kind of move (compound or isolation).
@@ -687,11 +736,23 @@ const savedRest = lsGet("spotme.rest", null);
 const state = { view: lsGet("spotme.me", "a"), plan: lsGet("spotme.plan", null), openHist: null, editId: null, confirmDel: null, confirmDiscard: false, confirmRm: null, confirmFinish: false, libQ: "", libC: "", libE: "", progEx: lsGet("spotme.progEx", null), showTable: false, rest: savedRest && savedRest.end > Date.now() - 120000 ? savedRest : null, bFilter: "all", histMode: lsGet("spotme.histMode", "cal"), calMonth: null, calDay: null,
   pad: null, statsTab: "all", statsWho: null, statsOpen: null, liftAll: null, cycDay: null, cycMonth: null, cycEdit: null, cycWas: null, cycNew: null, cycFrom: 0, cycAll: false, bwOpen: {}, bwDel: null, foodWho: null, foodDay: null, foodAll: false };
 if (state.plan) { const items = okIds({ ids: state.plan.items || [] }); if (CATS[state.plan.cat] && items.length) state.plan.items = items; else state.plan = null; } // an exercise may have been removed since
-const savePlan = () => lsSet("spotme.plan", state.plan);
+const savePlan = () => { if (state.plan) state.plan.t = Date.now(); lsSet("spotme.plan", state.plan); };
+// A plan you're putting together waits while you look at another tab, for up to three hours, and the Train tab goes
+// back to it. Backing out to the Train page, or going into a workout, lets it go (letGo).
+const planOld = p => !(Date.now() - p.t < 3 * 3600e3) || dstr(p.t) !== dstr(Date.now());
 const ROUTES = ["train", "plan", "workout", "edit", ...(FOOD_ON ? ["food"] : []), "badges", "history", "progress", "person", "move", "cycle", "library"];
 const route = () => { const h = (location.hash || "").slice(1); return ROUTES.includes(h) ? h : "train"; };
-if (state.plan && route() !== "plan") { state.plan = null; savePlan(); }
-function go(r) { if (UP[r] === drawnRoute) leftAt[drawnRoute] = scrollY; if (location.hash !== "#" + r) location.hash = r; else render(); window.scrollTo(0, 0); }
+if (state.plan && route() !== "plan" && planOld(state.plan)) { state.plan = null; savePlan(); }
+// You can still have it back if you'd changed it by hand (mod), or if it was meant for the workout you went back to.
+function letGo() {
+  const p = state.plan, w = p && route() === "workout" ? intoOf(p) : null, unused = w && exList(w).map(([, e]) => e.id).join() !== p.items.join();
+  state.plan = null; savePlan(); if (!p || planOld(p) || !(p.mod || unused)) return;
+  toast(unused ? "You left without using the new moves." : `Cleared your ${mineOf(p) ? mineOf(p).n : CATS[p.cat].n} plan.`, () => { state.plan = p; savePlan(); go("plan"); });
+}
+function go(r) { if (UP[r] === drawnRoute) leftAt[drawnRoute] = scrollY; if (location.hash !== "#" + r) { markSpot(); location.hash = r; } else render(); window.scrollTo(0, 0); }
+// How far down you were on a workout or a plan, so coming back from another tab doesn't start over at the top.
+const spots = {}, spotOf = r => r === "workout" ? (activeWorkout() || {}).id : r === "plan" && state.plan ? "p" + state.plan.at : ""; let marked = false;
+function markSpot() { if (!marked && spotOf(drawnRoute)) spots[drawnRoute] = [spotOf(drawnRoute), scrollY]; marked = true; }
 
 // Redraws that come from the shared log wait while a finger is on the screen: swapping a button out
 // from under it would swallow the tap. (Three seconds at most, in case the lift is never reported.)
@@ -730,7 +791,7 @@ function renderChrome() {
     a.setAttribute("aria-current", on ? "page" : "false");
     a.querySelectorAll(".live,.cnt").forEach(x => x.remove());
     // Your open workout is one tap away; from there, the same tab goes to the Train page.
-    if (t === "train") { a.href = act && (act.athletes || []).includes(me()) && r !== "workout" ? "#workout" : "#train"; if (act) a.insertAdjacentHTML("beforeend", '<span class="live" aria-label="Workout in progress"></span>'); }
+    if (t === "train") { a.href = state.plan && !planOld(state.plan) && r !== "plan" && r !== "train" ? "#plan" : act && (act.athletes || []).includes(me()) && r !== "workout" ? "#workout" : "#train"; if (act) a.insertAdjacentHTML("beforeend", '<span class="live" aria-label="Workout in progress"></span>'); }
     if (t === "badges" && red) a.insertAdjacentHTML("beforeend", `<span class="cnt num" aria-label="${red} overdue">${red > 99 ? "99+" : red}</span>`);
     // A dot from the day a period is due until it's logged, on that person's phone only.
     if (t === "cycle" && cycMine() && Store.cycle.on && cyc().last && !cyc().stale && cyc().at(todayStr()).soon) a.insertAdjacentHTML("beforeend", '<span class="live due" aria-label="Period due"></span>');
@@ -749,6 +810,7 @@ function render() {
   else if (r === "plan") h = vPlan(); else if (r === "workout" || r === "edit") h = vWorkout(); else if (r === "food") h = vFood(); else if (r === "badges") h = vBadges(); else if (r === "history") h = vHistory(); else if (r === "progress") h = vProgress(); else if (r === "person") h = vPerson(); else if (r === "move") h = vMove(); else if (r === "cycle") h = vCycle(); else if (r === "library") h = vLibrary(); else h = vTrain();
   const main = $("#main"), rows = [".chip-scroll.one"], at = drawnRoute === r ? [...main.querySelectorAll(rows)].map(x => x.scrollLeft) : [];
   main.innerHTML = `<div class="wrap stack">${h}</div>`; drawnRoute = r;
+  if ((r === "workout" || r === "edit") && curWo()) main.dataset.who = state.logWho; else delete main.dataset.who; // blue for one, pink for the other
   if (at.some(x => x)) main.querySelectorAll(rows).forEach((x, i) => { x.scrollLeft = at[i] || 0; }); // sideways rows stay where they were
   if (backTo && Store.loaded) { const [hash, y] = backTo; backTo = null; if (hash === location.hash) scrollTo(0, y); }
   main.classList.toggle("has-bar", !!main.querySelector(".actionbar"));
@@ -827,7 +889,7 @@ function vPlan() {
   const p = state.plan; if (!p) return vTrain();
   const C = CATS[p.cat], my = mineOf(p), same = my && p.items.join() === okIds(my).join();
   let h = `<section><div class="row" style="justify-content:space-between"><button class="btn ghost small" data-act="cancel-plan" style="padding-left:0">${ic("backArrow")}Back</button></div>
-  <div class="row" style="gap:12px;flex-wrap:nowrap">${catIcon(p.cat, 52)}<h1>${my ? `${esc(my.n)}<button class="icon-btn wo-edit" data-act="rt-edit" data-id="${p.mine}" aria-label="Edit this workout">${ic("edit")}</button>` : `${C.n} day`}</h1></div></section>
+  <div class="row" style="gap:12px;flex-wrap:nowrap">${catIcon(p.cat, 52)}<h1>${my ? `${esc(my.n)}<button class="icon-btn wo-edit" data-act="rt-edit" data-id="${p.mine}" aria-label="Edit this workout">${ic("edit")}</button>` : `${C.n} day`}</h1></div>${busyNote(p)}</section>
   <section>${my ? "" : `<div class="label">${mi("timer")}How many exercises</div><div class="segbar">${(p.cat === "cardio" ? [1, 2, 3] : [3, 4, 5, 6, 7]).map(n => `<button data-act="p-n" data-n="${n}" aria-pressed="${p.n === n}">${n}</button>`).join("")}</div>`}
   <div class="label">${mi("users")}Who's lifting</div><div class="chips">${["a", "b"].map(a => `<button class="chip" data-act="p-who" data-a="${a}" aria-pressed="${p.athletes.includes(a)}">${av(a)}${esc(nameOf(a))}</button>`).join("")}</div></section>`;
   if (my) h += `<section><div class="row">${whereSeg(p)}</div></section>`;
@@ -841,7 +903,7 @@ function vPlan() {
     <div class="last">${p.athletes.map(a => { const s = suggest(a, ex); return `<div>${av(a)}<span><b>${esc(nameOf(a))}</b> ${esc(s.tgt)}${s.last ? ` · last ${esc(s.last)}` : ""}<br><span class="tip">${esc(s.tip)}</span></span></div>`; }).join("")}</div>
     <div class="ex-actions"><button class="btn small" data-act="howto" data-id="${id}">${ic("info")}How to</button><button class="btn small" data-act="p-swap" data-i="${i}">${ic("swap")}Swap</button>${p.items.length > 1 ? `<button class="btn small ghost" data-act="ord" data-src="plan" data-i="${i}">${ic("move")}Move</button>` : ""}<button class="btn small ghost danger" data-act="p-rm" data-i="${i}" aria-label="Remove">${ic("trash")}</button></div></div>`;
   }).join("") + `<button class="btn block" data-act="p-add">${ic("plus")}Add an exercise</button>${!p.items.length || same ? "" : my ? `<div class="keep"><span>Changed for today only.</span><button class="btn small" data-act="rt-keep">${ic("save")}Keep it this way</button></div>` : `<button class="btn ghost block" data-act="rt-plan">${ic("save")}Save as my own workout</button>`}</section>`;
-  h += `<div class="actionbar"><div class="wrap">${my ? "" : `<button class="btn" data-act="p-shuffle" aria-label="Shuffle exercises">${ic("shuffle")}</button>`}<button class="btn primary" data-act="start" ${p.items.length && p.athletes.length ? "" : "disabled"}>${ic("play")}Start workout</button></div></div>`;
+  h += `<div class="actionbar"><div class="wrap">${my ? "" : `<button class="btn" data-act="p-shuffle" aria-label="Shuffle exercises">${ic("shuffle")}</button>`}<button class="btn primary" data-act="start" ${p.items.length && p.athletes.length ? "" : "disabled"}>${intoOf(p) ? ic("check") + "Use these moves" : ic("play") + "Start workout"}</button></div></div>`;
   return h;
 }
 // The last workout like this one (same type and place, with one of the same people), when its moves
@@ -937,7 +999,7 @@ const unitName = u => u === "sec" ? "Seconds" : u === "min" ? "Minutes" : "Reps"
 function padCtx(pd) {
   if (!pd) return null;
   if (pd.kind === "bw") return { steps: PAD_STEPS["bw" + pd.u], dec: true };
-  const w = Store.workouts[pd.w], e = editable(w) && w.ex && w.ex[pd.k], ex = e && !e.removed && EXM[e.id], st = ex && ((e.log && e.log[pd.a]) || [])[pd.i];
+  const w = Store.workouts[pd.w], e = editable(w) && w.ex && w.ex[pd.k], ex = e && !isOut(e) && EXM[e.id], st = ex && ((e.log && e.log[pd.a]) || [])[pd.i];
   if (!st) return null;
   const t = target(ex, pd.a), c = { w, e, ex, st, t };
   if (pd.f === "r") { const u = unitOf(t); return { ...c, steps: PAD_STEPS[u], dec: u === "min" }; }
@@ -1786,7 +1848,7 @@ function orderMove(ctx, from, to) {
   const items = orderItems(ctx), n = items.length; if (from === to || from < 0 || to < 0 || from >= n || to >= n) return;
   items.splice(to, 0, items.splice(from, 1)[0]);
   if (ctx.kind === "rt") { ctx.v.ids = items.map(x => x.id); return rtDraw(ctx); }
-  if (ctx.src === "plan") { state.plan.items = items.map(x => x.id); savePlan(); }
+  if (ctx.src === "plan") { state.plan.items = items.map(x => x.id); state.plan.mod = 1; savePlan(); }
   else { const ex = {}; items.forEach((x, i) => { ex[x.key] = { o: i }; }); Store.patch(ctx.wid, { ex }, 250); }
   render(); orderDraw();
 }
@@ -1831,8 +1893,11 @@ function pickSheet(title, ids, onPick, opts) {
   opts = opts || {}; const prev = libAt(); if (!ids) libSet(opts.at || { c: opts.cat });
   // Set the context first: the library list sorts by where you're training.
   sheetCtx = { onPick, lib: !ids, prev, where: opts.where, back: opts.back, cat: opts.cat, name: opts.name, again: at => pickSheet(title, ids, onPick, { ...opts, at }) };
-  openSheet(`<div class="sheet-top"><h2>${esc(title)}</h2>${closeBtn}</div>` + (opts.note ? `<p class="meta" style="margin:0">${esc(opts.note)}</p>` : "") + (ids ? addOwn() + groupedRows(ids.map(i => EXM[i]), opts.where) : vLibrary(true)), sheetCtx);
+  openSheet(`<div class="sheet-top"><h2>${esc(title)}</h2>${closeBtn}</div>` + (opts.note ? `<p class="meta" style="margin:0">${esc(opts.note)}</p>` : "") + (ids ? laterRows(opts.later) + `<div class="row">${opts.later ? `<button class="btn small" data-act="pick-all">${ic("search")}Search all moves</button>` : ""}${addOwn()}</div>` + groupedRows(ids.map(i => EXM[i]), opts.where) : vLibrary(true)), sheetCtx);
+  sheetCtx.all = () => pickSheet(title, null, onPick, { ...opts, back: null });
 }
+// Swapping when the machine is taken: the ones you'd be doing later anyway trade places with it.
+const laterRows = ids => ids && ids.length ? `<div class="lib-g">${mi("swap")}Do one of these first<span class="meta">They trade places</span></div><div class="lib">${libRows(ids.map(i => EXM[i]), true)}</div>` : "";
 const libAt = () => ({ c: state.libC, q: state.libQ, e: state.libE }), libSet = v => { state.libC = v.c || ""; state.libQ = v.q || ""; state.libE = v.e || ""; };
 
 /* --- Your own exercises (own.js) ---
@@ -2689,19 +2754,90 @@ function startSets(a, ex, skipId) {
   for (let i = work.length; i < t.sets; i++) rows.push(work.length ? { ...work[work.length - 1] } : row(null));
   return rows;
 }
+const setsOn = e => ["a", "b"].reduce((n, a) => n + ((e.log && e.log[a]) || []).filter(s => s && s.d).length, 0), setsTxt = n => `${n} set${n === 1 ? " is" : "s are"}`;
+// The change that takes a change back, except for sets logged since. Nothing in a workout is ever deleted, so an
+// exercise it added is marked removed.
+function undoOf(p, was, now) {
+  const out = {}; for (const k in p) if (k !== "ex") out[k] = was[k] === undefined ? null : clone(was[k]);
+  if (p.ex) out.ex = {}; for (const k in p.ex || {}) {
+    const e = (was.ex || {})[k], x = out.ex[k] = {}; if (!e) { x.removed = Date.now(); continue; }
+    for (const f in p.ex[k]) {
+      if (f !== "log") { x[f] = f === "removed" ? e.removed || false : clone(e[f] === undefined ? null : e[f]); continue; }
+      if (setsOn(((now || {}).ex || {})[k] || {}) > setsOn(e)) continue;
+      x.log = {}; for (const a in p.ex[k].log) x.log[a] = clone((e.log || {})[a] || []);
+    }
+  }
+  return out;
+}
+// Changes the exercises of a workout that's going, and says so with an Undo.
+function change(wid, p, msg, show) {
+  const was = clone(Store.workouts[wid]); if (state.pad && state.pad.w === wid) state.pad = null;
+  Store.patch(wid, p, 250); render(); toast(msg, () => { Store.patch(wid, undoOf(p, was, Store.workouts[wid]), 250); render(); });
+  if (show) showEx(show);
+}
+const showEx = k => setTimeout(() => { const el = document.getElementById("ex-" + k); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); }, 60);
+// Swap one exercise for another while a workout is going. One that's further down trades places with it. Logged sets
+// are never thrown away: if it has any, either it was the other exercise all along, or that one comes next (how).
+function swapTo(wid, k, id, how) {
+  const w = Store.workouts[wid], e = w && !w.finishedAt && (w.ex || {})[k]; if (!e || isOut(e) || e.id === id) return;
+  const list = exList(w), at = list.findIndex(([x]) => x === k), j = list.findIndex(([, v]) => v.id === id), there = j < 0 ? null : list[j], n = EXM[id].n, old = EXM[e.id].n, sets = setsOn(e);
+  const ordered = (keys, more) => { const ex = { ...more }; keys.forEach((x, i) => { ex[x] = { ...ex[x], o: i }; }); return { ex }; }, keys = list.map(([x]) => x);
+  if (sets && !how) {
+    const ctx = { kind: "was", wid, k, id }, logged = there && hasLogged(there[1]);
+    return openSheet(`<div class="sheet-top"><div><div class="eyebrow">${esc(old)} · ${sets} set${sets === 1 ? "" : "s"} logged</div><h2>Swap to ${esc(n)}</h2></div>${closeBtn}</div>
+    <button class="btn block two" data-act="was" data-how="was"><b>It was ${esc(n)} all along</b><span>${sets === 1 ? "That set moves" : `Those ${sets} sets move`} to ${esc(n)}.</span></button>
+    ${logged ? "" : `<button class="btn block two" data-act="was" data-how="next"><b>I'm doing ${esc(n)} next</b><span>${esc(old)} keeps ${sets === 1 ? "its set" : "its sets"}.</span></button>`}`, ctx);
+  }
+  if (how === "was") return change(wid, { ex: { [k]: { id }, ...(there && !hasLogged(there[1]) ? { [there[0]]: { removed: Date.now() } } : {}) } }, `${sets === 1 ? "That set is" : `Those ${sets} sets are`} on ${n} now.`);
+  if (there && hasLogged(there[1])) { toast(`You've already logged sets on ${n}. It's further ${j < at ? "up" : "down"}.`); return showEx(there[0]); }
+  if (how === "next") {
+    const key = there ? there[0] : "e" + Date.now().toString(36), rest = keys.filter(x => x !== key); rest.splice(rest.indexOf(k) + 1, 0, key);
+    return change(wid, ordered(rest, there ? {} : { [key]: newEntry(id, w.athletes, 0, wid) }), `${n} is next.`, key);
+  }
+  if (there) { [keys[at], keys[j]] = [keys[j], keys[at]]; return change(wid, ordered(keys), `${n} and ${old} traded places.`); }
+  change(wid, { ex: { [k]: { id, log: newEntry(id, w.athletes, 0, wid).log } } }, `${n} instead of ${old}.`);
+}
 function newEntry(exId, ath, o, woId) { const log = {}; for (const a of ath) log[a] = startSets(a, EXM[exId], woId); return { id: exId, o, log }; }
 // (One of your own workouts keeps its moves, whatever else is changed.)
-function rebuildPlan() { const p = state.plan; if (!p.mine) { p.items = buildPlan(p); lsSet("spotme.prefs." + p.cat, { opts: p.opts, eqs: p.eqs, n: p.n, athletes: p.athletes }); } savePlan(); render(); }
+function rebuildPlan() { const p = state.plan; if (!p.mine) { p.items = buildPlan(p); p.mod = 0; p.no = []; savePrefs(p); } savePlan(); render(); }
+const savePrefs = p => lsSet("spotme.prefs." + p.cat, { opts: p.opts, eqs: p.eqs, n: p.n, athletes: p.athletes });
+// My workout that's already going, for the plan's moves to go into. One left open and forgotten has to be finished
+// first, unless nothing was logged in it.
+function intoOf(p) { const w = activeWorkout(); return w && p.athletes.includes(me()) && (w.athletes || []).includes(me()) && (!forgotten(w) || !lastDone(w)) ? w : null; }
+// Above a plan, when a workout is going already: what the button below will do.
+function busyNote(p) {
+  const w = activeWorkout(); if (!w || !(w.athletes || []).includes(me())) return "";
+  const n = exList(w).reduce((s, [, e]) => s + setsOn(e), 0), into = intoOf(p), when = dstr(w.startedAt) === todayStr() ? "at " + fmtTime(w.startedAt) : agoText(w.startedAt);
+  return `<div class="busy"><div><b>${esc(catTitle(w))} is ${into ? "already going" : "still open"}.</b> <span>Started ${when}, ${n ? `${n} set${n === 1 ? "" : "s"} logged` : "nothing logged yet"}. ${into ? n ? "What you've logged stays, and the rest of it becomes these moves." : "It gets these moves instead of the ones it has." : "Finish it before you start another."}</span></div>
+  <div class="row">${into || !n ? "" : `<button class="btn small" data-act="finish">${ic("flag")}Finish it</button>`}<a class="btn small" href="#workout">${ic("play")}Back to it</a></div></div>`;
+}
+// The plan's moves go into the workout that's going. Exercises with sets logged stay, first and in the order they
+// were in; the rest of it becomes the plan's, in the plan's order. What was typed on one that's in both is kept.
+function planInto(w, p) {
+  const was = clone(w), list = exList(w), kept = list.filter(([, e]) => hasLogged(e)), rest = list.filter(([, e]) => !hasLogged(e)), ex = {}, stamp = "e" + Date.now().toString(36);
+  const ath = ["a", "b"].filter(a => p.athletes.includes(a) || kept.some(([, e]) => ((e.log || {})[a] || []).some(s => s && s.d))); let o = 0;
+  const rows = e => { const log = {}; for (const a of ath) if (!((e.log || {})[a] || []).length) log[a] = startSets(a, EXM[e.id], w.id); return Object.keys(log).length ? { log } : {}; }; // for someone who wasn't in it
+  for (const [k, e] of kept) ex[k] = { o: o++, ...rows(e) };
+  for (const id of p.items) {
+    if (!EXM[id] || kept.some(([, e]) => e.id === id)) continue;
+    const i = rest.findIndex(([, e]) => e.id === id), key = i < 0 ? stamp + o : rest[i][0];
+    ex[key] = i < 0 ? newEntry(id, ath, o, w.id) : { o, ...rows(rest.splice(i, 1)[0][1]) }; o++;
+  }
+  for (const [k] of rest) ex[k] = { removed: Date.now() };
+  const c = { athletes: ath, ex }; if (!kept.length) Object.assign(c, { focus: p.cat, opts: p.opts, where: p.where === "home" ? "home" : "gym" }, w.mine || p.mine ? { mine: p.mine || null, name: mineOf(p) ? mineOf(p).n : null } : {});
+  if (!kept.length && forgotten(w)) Object.assign(c, { startedAt: Date.now(), date: dstr(Date.now()), pausedAt: null, pausedMs: 0 }); // opened hours ago and never used
+  state.plan = null; savePlan(); if (state.pad) state.pad = null; delete spots.workout; Store.patch(w.id, c, 0); go("workout");
+  toast("Your workout has these moves now.", () => { Store.patch(w.id, undoOf(c, was, Store.workouts[w.id]), 0); render(); });
+}
 function startWorkout() {
   const p = state.plan; if (!p || !p.items.length || !p.athletes.length) return;
-  // Only a workout that already has one of these people in it blocks a new one.
-  const clash = openWorkouts().find(x => (x.athletes || []).some(a => p.athletes.includes(a)));
+  // Only a workout that already has one of these people in it blocks a new one. My own takes the plan's moves instead.
+  const into = intoOf(p), clash = openWorkouts().find(x => x !== into && (x.athletes || []).some(a => p.athletes.includes(a)));
   if (clash) {
     const who = (clash.athletes || []).filter(a => p.athletes.includes(a)), names = who.map(nameOf).join(" and ");
-    toast(who.includes(me()) ? "Finish or discard your workout in progress first." : `${names} already ${who.length > 1 ? "have" : "has"} a workout going. Take ${names} off this plan, or finish that workout first.`);
-    if (clash === activeWorkout() && who.includes(me())) go("workout");
-    return;
+    return toast(who.includes(me()) ? "Finish or discard your workout in progress first." : `${names} already ${who.length > 1 ? "have" : "has"} a workout going. Take ${names} off this plan, or finish that workout first.`);
   }
+  if (into) return planInto(into, p);
   const id = uid("w"), ex = {}; p.items.forEach((exId, i) => { ex["e" + i] = newEntry(exId, p.athletes, i, id); });
   Store.create({ id, focus: p.cat, ...(mineOf(p) ? { mine: p.mine, name: mineOf(p).n } : {}), opts: p.opts, athletes: p.athletes.slice(), where: p.where === "home" ? "home" : "gym", startedAt: Date.now(), finishedAt: null, date: dstr(Date.now()), ex });
   state.plan = null; savePlan(); go("workout");
@@ -2849,17 +2985,23 @@ document.addEventListener("click", ev => {
     case "where": lsSet("spotme.where", b.dataset.w); if (p) { p.where = b.dataset.w; p.force = []; rebuildPlan(); } else render(); break;
     case "cat": state.plan = newPlan(b.dataset.c); savePlan(); go("plan"); break;
     case "plan-with": { const e = EXM[b.dataset.id]; closeSheet(); if (openWorkouts().some(x => (x.athletes || []).includes(me()))) { toast("Finish the current workout first."); break; } state.plan = newPlan(e.cat, e.id); savePlan(); go("plan"); break; }
-    case "cancel-plan": state.plan = null; savePlan(); go("train"); break;
+    case "cancel-plan": go("train"); break;
     case "p-opt": { const k = b.dataset.k; if (p.opts.includes(k)) { if (p.opts.length > 1) p.opts = p.opts.filter(x => x !== k); else { toast("Pick at least one focus."); break; } } else p.opts.push(k); p.force = []; rebuildPlan(); break; }
     case "p-eq": { const k = b.dataset.k; if (p.eqs.includes(k)) { if (p.eqs.length > 1) p.eqs = p.eqs.filter(x => x !== k); else { toast("Pick at least one type of equipment."); break; } } else p.eqs.push(k); p.force = []; rebuildPlan(); break; }
-    case "p-n": p.n = +b.dataset.n; rebuildPlan(); break;
-    case "p-who": { const a = b.dataset.a; p.athletes = p.athletes.includes(a) ? p.athletes.filter(x => x !== a) : [...p.athletes, a].sort(); if (!p.mine) lsSet("spotme.prefs." + p.cat, { opts: p.opts, eqs: p.eqs, n: p.n, athletes: p.athletes }); savePlan(); render(); break; }
+    case "p-n": { p.n = +b.dataset.n; if (!p.mod || p.mine) { rebuildPlan(); break; }
+      // You've changed it by hand, so what's there stays: it only gets longer, or is cut short.
+      const more = buildPlan({ ...p, n: p.n + p.items.length + (p.no || []).length }).filter(id => !p.items.includes(id) && !(p.no || []).includes(id));
+      p.items = [...p.items, ...more].slice(0, p.n); savePrefs(p); savePlan(); render(); break; }
+    case "p-who": { const a = b.dataset.a; p.athletes = p.athletes.includes(a) ? p.athletes.filter(x => x !== a) : [...p.athletes, a].sort(); if (!p.mine) savePrefs(p); savePlan(); render(); break; }
     case "p-shuffle": p.salt = (p.salt || 0) + 1; p.force = []; rebuildPlan(); break;
-    case "p-rm": p.items.splice(+b.dataset.i, 1); savePlan(); render(); break;
+    case "p-rm": p.no = [...(p.no || []), ...p.items.splice(+b.dataset.i, 1)]; p.mod = 1; savePlan(); render(); break;
     case "ord": if (b.dataset.src === "plan") { if (p) orderSheet({ src: "plan", cur: p.items[+b.dataset.i] }); } else if (w) orderSheet({ src: "wo", wid: w.id, cur: b.dataset.k }); break;
     case "ord-mv": { const c = sheetCtx; if (c && c.kind === "order") orderMove(c, +b.dataset.i, +b.dataset.i + +b.dataset.d); break; }
-    case "p-swap": { const i = +b.dataset.i, cur = p.items[i]; pickSheet("Swap " + EXM[cur].n, alternatives(cur, p.items, p.where).map(e => e.id), id => { if (p.items.includes(id)) { toast(`${EXM[id].n} is already in this plan.`); return; } p.items[i] = id; savePlan(); render(); }, { where: p.where, cat: EXM[cur].cat }); break; }
-    case "p-add": pickSheet("Add an exercise", null, id => { if (!p.items.includes(id)) p.items.push(id); savePlan(); render(); }, { cat: CAT_ORDER.includes(p.cat) ? p.cat : "", where: p.where }); break;
+    case "p-swap": { const cur = p.items[+b.dataset.i]; pickSheet("Swap " + EXM[cur].n, alternatives(cur, p.items, p.where).map(e => e.id), id => {
+      const i = p.items.indexOf(cur), j = p.items.indexOf(id); if (i < 0 || i === j) return;
+      p.items[i] = id; if (j >= 0) p.items[j] = cur; else p.no = [...(p.no || []).filter(x => x !== id), cur];
+      p.mod = 1; savePlan(); render(); if (j >= 0) toast(`${EXM[id].n} and ${EXM[cur].n} traded places.`); }, { later: p.items.filter(x => x !== cur), where: p.where, cat: EXM[cur].cat }); break; }
+    case "p-add": pickSheet("Add an exercise", null, id => { if (!p.items.includes(id)) p.items.push(id); p.mod = 1; savePlan(); render(); }, { cat: CAT_ORDER.includes(p.cat) ? p.cat : "", where: p.where }); break;
     // Your own workouts
     case "mine": if (Store.moves.w[b.dataset.id]) { state.plan = minePlan(b.dataset.id); savePlan(); go("plan"); } break;
     case "rt-new": workoutSheet({ who: ["a", "b"], where: lsGet("spotme.where", "gym") }); break;
@@ -2873,6 +3015,7 @@ document.addEventListener("click", ev => {
     case "rt-rm": if (sheetCtx && sheetCtx.kind === "rt") rtRemove(sheetCtx.id); break;
     case "tick": { const c = sheetCtx; if (!c || !c.many) break; const i = c.many.indexOf(b.dataset.id); if (i >= 0) c.many.splice(i, 1); else c.many.push(b.dataset.id); manyDraw(); break; }
     // Your own exercises
+    case "pick-all": if (sheetCtx && sheetCtx.all) { const f = sheetCtx.all; sheetCtx.done = true; f(); } break;
     case "mx-new": { const c = sheetCtx, at = libAt(), q = (c ? c.lib : route() === "library") ? state.libQ : ""; // from a list you're picking from, or the Moves page
       moveSheet(c && c.many ? { name: q, cat: c.cat, where: c.where, prev: c.prev, back: () => c.again(at), again: () => c.again(at), onPick: id => { if (!sheetCtx.many.includes(id)) sheetCtx.many.push(id); manyDraw(); } }
         : c ? { name: q || c.name, cat: c.cat, where: c.where, prev: c.prev, back: c.back, again: () => c.again(at), onPick: c.onPick }
@@ -2905,7 +3048,7 @@ document.addEventListener("click", ev => {
       x.runs.forEach(r => { r.who = both ? other[a] : other[r.who]; }); notesToLog(x, EXM[x.id]); pastDraw(); break; }
     case "pw-save": pastSave(); break;
     case "pw-make": pastMake(); break;
-    case "p-last": { const x = p && lastLike(p); if (!x) break; p.items = didIn(x); p.force = []; savePlan(); render(); break; }
+    case "p-last": { const x = p && lastLike(p); if (!x) break; p.items = didIn(x); p.force = []; p.mod = 1; savePlan(); render(); break; }
     case "prog-of": state.progEx = b.dataset.id; lsSet("spotme.progEx", state.progEx); closeSheet(); go("move"); break;
     case "person": state.statsWho = b.dataset.a; state.statsOpen = null; go("person"); break;
     case "stats-who": state.statsWho = b.dataset.a; render(); break;
@@ -2995,7 +3138,9 @@ document.addEventListener("click", ev => {
     case "wo-add": if (!w) break; pickSheet("Add an exercise", null, id => { const o = Math.max(-1, ...Object.values(w.ex || {}).map(e => e.o || 0)) + 1, k = "e" + Date.now().toString(36); Store.patch(w.id, { ex: { [k]: newEntry(id, w.athletes, o, w.id) } }, 250); render(); setTimeout(() => { const el = document.getElementById("ex-" + k); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60); }, { cat: CAT_ORDER.includes(w.focus) ? w.focus : "", where: w.where }); break;
     case "wo-swap": { if (!w) break; const k = b.dataset.k, cur = w.ex[k].id;
       if (w.finishedAt) { pickSheet("Change " + EXM[cur].n, null, id => { if (state.pad && state.pad.k === k) state.pad = null; Store.patch(w.id, { ex: { [k]: { id } } }, 250); render(); }, { cat: CAT_ORDER.includes(w.focus) ? w.focus : EXM[cur].cat, where: w.where, note: "Pick what it really was. The sets logged on it stay as they are." }); break; }
-      pickSheet("Swap " + EXM[cur].n, alternatives(cur, exList(w).map(([, e]) => e.id), w.where).map(e => e.id), id => { if (exList(w).some(([, e]) => e.id === id)) { toast(`${EXM[id].n} is already in this workout.`); return; } const ent = newEntry(id, w.athletes, w.ex[k].o, w.id); if (state.pad && state.pad.k === k) state.pad = null; Store.patch(w.id, { ex: { [k]: { id, log: ent.log } } }, 250); render(); }, { note: hasLogged(w.ex[k]) ? "The sets already logged on this exercise will be cleared." : "", where: w.where, cat: EXM[cur].cat }); break; }
+      pickSheet("Swap " + EXM[cur].n, alternatives(cur, exList(w).map(([, e]) => e.id), w.where).map(e => e.id), id => swapTo(w.id, k, id), {
+        note: hasLogged(w.ex[k]) ? `${setsTxt(setsOn(w.ex[k]))} logged on it. They won't be lost.` : "", later: exList(w).filter(([x, e]) => x !== k && !hasLogged(e)).map(([, e]) => e.id), where: w.where, cat: EXM[cur].cat }); break; }
+    case "was": { const c = sheetCtx; closeSheet(true); if (c && c.kind === "was") swapTo(c.wid, c.k, c.id, b.dataset.how); break; }
     case "wo-rm": { if (!w) break; const k = b.dataset.k;
       // Removing an exercise drops its logged sets too, so ask first when there are any.
       if (hasLogged(w.ex[k]) && state.confirmRm !== k) { state.confirmRm = k; render(); break; }
@@ -3019,7 +3164,7 @@ document.addEventListener("click", ev => {
       if (counting) { patch.ex = {}; for (const [k, a, i] of open) { const pe = patch.ex[k] || (patch.ex[k] = { log: {} }), log = pe.log[a] || (pe.log[a] = logOf(w, k, a)); log[i].d = true; log[i].t = end; } }
       if (!counting && !ath.some(a => volume(w, a).n)) { toast("Nothing logged yet. Check off a set first, or use Discard workout."); break; }
       state.pad = null; state.confirmFinish = false;
-      Store.patch(w.id, patch, 0); Store.bump(); state.rest = null; showDay(w); go("history"); summarySheet(Store.workouts[w.id]);
+      Store.patch(w.id, patch, 0); Store.bump(); state.rest = null; showDay(w); if (route() === "plan") render(); else go("history"); summarySheet(Store.workouts[w.id]); // finished to start the next one: stay with its plan
       if (end < now) toast("Saved, ending at the last set: " + fmtTime(end));
       break;
     }
@@ -3101,12 +3246,12 @@ document.addEventListener("keydown", ev => {
   else if (ev.key === "Escape") padClose(); else if (ev.key === "Enter") { const go = $("#pad .pad-go .primary"); if (go) go.click(); } else return;
   ev.preventDefault();
 });
-window.addEventListener("hashchange", () => { const j = parseJoin(location.hash); if (j) { handleJoin(j, joinWho(location.hash)); return; } let edited = null; if (route() !== "edit") { edited = state.editId; state.editId = null; } state.confirmDiscard = false; state.confirmRm = null; state.confirmFinish = false; state.pad = null;
-  if (route() !== "plan" && state.plan) { state.plan = null; savePlan(); } /* leaving the plan screen any way (Back, tabs, swipe) drops the plan */
+window.addEventListener("hashchange", () => { markSpot(); marked = false; const j = parseJoin(location.hash); if (j) { handleJoin(j, joinWho(location.hash)); return; } let edited = null; if (route() !== "edit") { edited = state.editId; state.editId = null; } state.confirmDiscard = false; state.confirmRm = null; state.confirmFinish = false; state.pad = null;
+  if (state.plan && route() !== "plan" && (["train", "workout"].includes(route()) || planOld(state.plan))) letGo();
   // Stats opens on the overview, and going back up a level lands where you left off.
   const to = route(), up = UP[drawnRoute] === to; if (to !== "progress") state.statsTab = "all";
   if (to !== "cycle") { cycSaveEdit(); state.cycDay = null; state.cycMonth = null; }
-  render(); window.scrollTo(0, up ? leftAt[to] || 0 : 0); keepAwake(); if (edited) dropBlank(edited);
+  render(); window.scrollTo(0, up ? leftAt[to] || 0 : spots[to] && spots[to][0] === spotOf(to) ? spots[to][1] : 0); keepAwake(); if (edited) dropBlank(edited);
   if (state.weighFor) { const a = state.weighFor; state.weighFor = null; if (route() === "progress") bwOpen(a); } });
 let rsT; window.addEventListener("resize", () => { clearTimeout(rsT); rsT = setTimeout(() => { if (CHARTED.includes(route())) render(); }, 200); });
 window.addEventListener("pagehide", () => Store.flushAll());

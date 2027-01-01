@@ -739,6 +739,31 @@ main:has(.cy-bar){padding-bottom:calc(var(--tabs) + var(--sab) + 146px + max(0px
 .cy-foot{margin:0;text-align:center}
 .cy-link{background:var(--surface);border:1px solid var(--line);border-radius:var(--r10);text-decoration:none}
 .tabs a[aria-current="page"][data-tab="cycle"] svg.i{color:var(--pc-cycle)} .tabs .live.due{background:var(--cp)}
+/* Logging sets: everything you type into is blue for one of you and pink for the other (main[data-who]). */
+main[data-who="a"]{--who:var(--a)} main[data-who="b"]{--who:var(--b)}
+main[data-who]{--t1:color-mix(in srgb,var(--who) 9%,var(--surface)); --t2:color-mix(in srgb,var(--who) 19%,var(--surface)); --tl:color-mix(in srgb,var(--who) 34%,var(--line)); --on:#fff}
+main[data-who] .ex{background:var(--t1);border-color:var(--tl)}
+main[data-who] .ex-name{text-decoration-color:var(--tl)}
+main[data-who] .ex .pill:not(.mu),main[data-who] .setno:not(.wu):not(.pr){background:var(--t2)}
+main[data-who] .ex .fld,main[data-who] .note-in{background:var(--surface);border-color:var(--tl)}
+main[data-who] .ex .set.done .fld{background:transparent;border-color:transparent}
+main[data-who] .ex .fld.on,main[data-who] .ex .set.done .fld.on{background:var(--surface);border-color:var(--who)}
+main[data-who] .chk[aria-pressed="false"],main[data-who] .ex .btn:not(.ghost):not(.primary){border-color:var(--tl)}
+main[data-who] .pad{background:var(--t2)}
+main[data-who] .pk.st{border-color:var(--tl)}
+main[data-who] .pad .btn.primary{background:var(--who);color:var(--on)}
+main[data-who] .who-tog button[aria-pressed="true"]{background:var(--t1);box-shadow:inset 0 0 0 2px var(--who)}
+@media (prefers-color-scheme:dark){main[data-who]{--t1:color-mix(in srgb,var(--who) 15%,var(--surface)); --t2:color-mix(in srgb,var(--who) 24%,var(--surface)); --on:#0f1113}}
+.rv-s[data-a]{width:auto;margin:0 6px 0 -4px;padding:2px 10px 2px 6px;border-radius:9px}
+.rv-s[data-a="a"]{background:color-mix(in srgb,var(--a) 11%,var(--surface))} .rv-s[data-a="b"]{background:color-mix(in srgb,var(--b) 11%,var(--surface))}
+
+/* A plan made while a workout is going */
+.busy{display:flex;flex-direction:column;gap:10px;margin-top:12px;padding:12px 14px;border-radius:var(--r10);background:var(--sunk);font-size:.94rem}
+.busy .row{gap:8px}
+/* A button with a line of explanation under it */
+.btn.two{flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:12px 14px}
+.btn.two span{font-size:.88rem;font-weight:500;color:var(--muted)}
+
 .toast button{pointer-events:auto;border:0;background:transparent;color:inherit;font-weight:700;text-decoration:underline;padding:10px 12px;margin:-10px -12px -10px 6px}
 /* the narrowest phones (display zoom) */
 @media (max-width:359px){.lifted{--c:76px} .lifted.wide{--c:88px} .lf-sum .lf-n b{font-size:1.1rem} .lf-r{grid-template-columns:minmax(0,1fr) repeat(var(--n),var(--c)) 14px;gap:6px} .lf-n b{font-size:1.05rem} .cy-phs .nm i{display:none} .cy-c{font-size:.76rem} .cy-b{font-size:2.9rem} .tiles b{font-size:1.2rem} .cal-t{font-size:.56rem}}
