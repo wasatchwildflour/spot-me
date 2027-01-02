@@ -84,7 +84,7 @@ const muscles = ex => String(ex.m || "").split(",").map(s => s.trim()).filter(Bo
 const muPills = ex => muscles(ex).map((m, i) => `<span class="pill mu${i ? "" : " main"}">${esc(m)}</span>`).join("");
 const exTags = (ex, full) => eqPill(ex.eq) + (full ? `<span class="pill">${esc(CATS[ex.cat].n)}</span>` : "") + muPills(ex);
 
-const APP_VERSION = 38; // keep in step with CACHE in sw.js
+const APP_VERSION = 39; // keep in step with CACHE in sw.js
 // The Food tab (food log, barcode scanning, plate photos) is switched off for now; the user asked on
 // 2026-12-07. Set this to true to bring it back. Food already logged stays in Firestore and in backups.
 const FOOD_ON = false;
@@ -689,7 +689,7 @@ function optState(a, cat, opt) { const rank = { g: 3, y: 2, r: 1, l: 0 }; let b 
 
 /* ================= Plan builder ================= */
 // Equipment groups to use first at the gym (Settings-wide, both phones). Cardio machines always count.
-const GEAR = [["machine", "Machines"], ["cable", "Cables"], ["free", "Free weights"], ["bodyweight", "Bodyweight"]];
+const GEAR = [["machine", "Machines"], ["cable", "Cables"], ["free", "Free weights"], ["bodyweight", "Body weight"]];
 const gymEqs = () => { const g = Array.isArray(S().gymEq) ? S().gymEq.filter(k => EQ_GROUPS[k] && k !== "cardio") : []; return g.length ? g : GEAR.map(x => x[0]); };
 const eqGroup = eq => Object.keys(EQ_GROUPS).find(g => EQ_GROUPS[g].eq.includes(eq)) || "free";
 const gymPref = e => e.eq === "cardio" || gymEqs().includes(eqGroup(e.eq));
@@ -944,7 +944,7 @@ function vWorkout() {
   <div class="row wo-tools">${paused ? `<button class="btn small primary" data-act="unpause">${ic("play")}Resume</button>` : `<button class="btn small" data-act="pause">${ic("pause")}Pause</button>`}<button class="btn small" data-act="playlist">${ic("music")}Playlist</button><button class="btn small fin" data-act="finish-ask" aria-expanded="${!!state.confirmFinish}">${ic("flag")}Finish</button></div>
   ${state.confirmFinish ? finishConfirm(w) : ""}
   ${paused ? `<div class="paused-note">${ic("pause")}<span><b>Workout paused.</b> The clock is stopped. Tap Resume when you're back.</span></div>` : ""}${warmCard(w)}</section>`;
-  h += `<div class="who-tog${ath.length > 1 ? "" : " solo"}" role="group" aria-label="Whose sets to log">${ath.map(a => { const v = volume(w, a), l = lastSet(w, a); return `<button data-act="log-who" data-a="${a}" aria-pressed="${a === cur}">${av(a, 34)}<span><b>${esc(nameOf(a))}</b><span class="num">${w.focus === "cardio" ? `${cardioMins(w, a)} min logged` : `${v.n} set${v.n === 1 ? "" : "s"} · ${fmtK(v.v)} lb`}</span>${l ? `<span class="last-set num">${esc(l.ex.n)} ${esc(fmtSet(l.ex, l.s))}</span>` : ""}</span></button>`; }).join("")}</div>
+  h += `<div class="who-tog${ath.length > 1 ? "" : " solo"}" role="group" aria-label="Whose sets to log">${ath.map(a => { const v = volume(w, a), l = lastSet(w, a); return `<button data-act="log-who" data-a="${a}" aria-pressed="${a === cur}">${av(a, 34)}<span><b>${esc(nameOf(a))}</b><span class="num">${w.focus === "cardio" ? `${cardioMins(w, a)} min logged` : `${v.n} set${v.n === 1 ? "" : "s"} · ${fmtK(v.v)} lb`}</span>${l ? `<span class="last-set num"><span>${esc(l.ex.n)}</span> ${esc(fmtSet(l.ex, l.s))}</span>` : ""}</span></button>`; }).join("")}</div>
   ${ath.length > 1 && cur !== me() ? `<p class="meta log-for">You're logging <b>${esc(nameOf(cur))}</b>'s sets.${ath.includes(me()) ? " Tap your name for yours." : ""}</p>` : ""}<section>`;
   const nEx = exList(w).length;
   for (const [k, e] of exList(w)) {
@@ -1492,7 +1492,7 @@ function vCycle() {
   if (!R.last) return `<section class="cy">${cycHead(gear2)}<div class="pxb cy-hello">${px("p", 72)}<h2 class="pxf">No periods logged</h2><p>Add the last one, and any before it you remember.</p><button class="pxbtn" data-act="cy-edit">${ic("calendar")}Add period dates</button></div></section>`;
   const day = cycDay(), x = R.at(day), [a1, a2, a3] = cycSay(R, day), g = x ? x.ph || "l" : "l", sel = dayN(day);
   let h = `<section class="cy">${cycHead(gear2)}<div class="cy-week" role="group" aria-label="Days">${[-3, -2, -1, 0, 1, 2, 3].map(i => { const k = dayS(sel + i), { cls, say } = cycCell(R, k); return `<button class="cy-w ${cls}" data-act="cy-day" data-d="${k}" aria-pressed="${!i}" aria-label="${esc(say)}"><span class="wd">${k === T ? "Today" : new Date(noonOf(k)).toLocaleDateString(undefined, { weekday: "short" })}</span><span class="cy-d ${cls}"><span class="n">${+k.slice(8)}</span></span></button>`; }).join("")}</div>
-  <div class="cy-ringbox">${x ? cycRing(R, day) : ""}<div class="cy-mid" role="status"><span class="cy-bob">${px(g, 72)}</span><span class="cy-a">${esc(a1)}</span><b class="cy-b pxf">${esc(a2)}</b><span class="cy-c">${esc(a3)}</span></div></div>
+  <div class="cy-ringbox">${x ? cycRing(R, day) : ""}<div class="cy-mid" role="status"><span class="cy-bob">${px(g, 72)}</span><span class="cy-a">${esc(a1)}</span><b class="cy-b pxf">${esc(a2)}</b><span class="cy-c">${esc(a3).replace(" · ", "<i> · </i>")}</span></div></div>
   ${day === T ? "" : `<div class="cy-back"><span>${esc(longD(day))}</span><button class="btn small" data-act="cy-today">${ic("calendar")}Back to today</button></div>`}
   ${mine ? cycBtns(R, day) : ""}${mine && R.late > 7 && day === T ? `<p class="cy-note">${R.stale ? "If there really hasn't been a period for 3 months, see a doctor." : "Already had it? Tap Edit period dates below and add it. If not, over a week late is worth a closer look. If pregnancy is possible, a test will tell you. If periods stop for 3 months, see a doctor."}</p>` : ""}</section>`;
   // The day's log (or, when shared, a look at it).
@@ -1906,7 +1906,7 @@ const libAt = () => ({ c: state.libC, q: state.libQ, e: state.libE }), libSet = 
    where it can, until you choose something yourself (c.set says what you chose). */
 const low = s => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
 const titled = s => String(s || "").replace(/\s+/g, " ").trim().slice(0, 40).trim().replace(/(^|[\s(-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
-const KITS = [["machine", "Machine"], ["cable", "Cable"], ["barbell", "Barbell"], ["dumbbell", "Dumbbells"], ["bodyweight", "Bodyweight"], ["band", "Bands"], ["other", "Other"]], KITS_C = [["cardio", "Machine"], ["bodyweight", "No machine"]];
+const KITS = [["machine", "Machine"], ["cable", "Cable"], ["barbell", "Barbell"], ["dumbbell", "Dumbbells"], ["bodyweight", "Body weight"], ["band", "Bands"], ["other", "Other"]], KITS_C = [["cardio", "Machine"], ["bodyweight", "No machine"]];
 function moveSheet(o) {
   const v = o.id && Store.moves.x[o.id], cat = v ? v.cat : CATS[o.cat] && WORKS[o.cat] ? o.cat : "";
   const c = { kind: "mx", id: o.id || "", onPick: o.onPick, back: o.back, prev: o.prev, again: o.again, base: cat, place: o.where === "home" ? "home" : "gym", set: v ? { cat: 1, eq: 1, how: 1, big: 1, at: 1 } : {},
@@ -2775,7 +2775,7 @@ function change(wid, p, msg, show) {
   Store.patch(wid, p, 250); render(); toast(msg, () => { Store.patch(wid, undoOf(p, was, Store.workouts[wid]), 250); render(); });
   if (show) showEx(show);
 }
-const showEx = k => setTimeout(() => { const el = document.getElementById("ex-" + k); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); }, 60);
+const showEx = k => setTimeout(() => { const el = document.getElementById("ex-" + k); if (el) glide(() => el.scrollIntoView({ behavior: "smooth", block: "center" })); }, 60);
 // Swap one exercise for another while a workout is going. One that's further down trades places with it. Logged sets
 // are never thrown away: if it has any, either it was the other exercise all along, or that one comes next (how).
 function swapTo(wid, k, id, how) {
@@ -2952,10 +2952,10 @@ function showPad() {
     const prev = pad.previousElementSibling, row = prev && prev.classList.contains("set") ? prev : pad;
     let limit = VV ? VV.height + VV.offsetTop : innerHeight;
     document.querySelectorAll(".actionbar, #rest:not([hidden]), .tabs").forEach(el => { const r = el.getBoundingClientRect(); if (r.height && r.top > 0 && r.top < limit) limit = r.top; });
-    const tog = $(".who-tog"), minTop = Math.max(0, tog ? tog.getBoundingClientRect().bottom : 0) + 8;
+    const tog = $(".who-tog"), minTop = Math.max(topInset(), tog ? tog.getBoundingClientRect().bottom : 0) + 8;
     const top = row.getBoundingClientRect().top, bottom = pad.getBoundingClientRect().bottom;
     let dy = Math.max(0, bottom - (limit - 8)); if (top - dy < minTop) dy = top - minTop;
-    if (Math.abs(dy) > 2) window.scrollBy({ top: dy, behavior: "smooth" });
+    if (Math.abs(dy) > 2) glide(() => window.scrollBy({ top: dy, behavior: "smooth" }));
   });
 }
 function bwOpen(a) {
@@ -3087,7 +3087,7 @@ document.addEventListener("click", ev => {
     case "cy-start": { const d = $("#cy-last").value, len = +$("#cy-len").value, per = +$("#cy-per").value, ov = $("#cy-ov").checked; if (!d || d > todayStr()) { toast(d ? "Pick a day up to today." : "Pick the first day of the last period."); break; }
       if (dayN(todayStr()) - dayN(d) > 90) { toast("Pick a period from the last 3 months."); break; }
       Store.setCycle({ on: true, len, per, ov, share: (state.cycNew && state.cycNew.share) || Store.cycle.share, p: tapDay({}, d, per, todayStr()) }); state.cycNew = null; state.cycDay = null; render(); window.scrollTo(0, 0); break; }
-    case "cy-edit": { const R = cyc(); state.cycEdit = { ...Store.cycle.p }; state.cycWas = { ...Store.cycle.p }; state.cycFrom = Math.min(ymOf(todayStr()) - 2, state.cycMonth || Infinity); render(); if (R) { const l = document.querySelectorAll(".cy-months>.pxb"); const el = l[Math.max(0, l.length - 2)]; if (el) el.scrollIntoView({ block: "start" }); window.scrollBy(0, -12); } break; }
+    case "cy-edit": { const R = cyc(); state.cycEdit = { ...Store.cycle.p }; state.cycWas = { ...Store.cycle.p }; state.cycFrom = Math.min(ymOf(todayStr()) - 2, state.cycMonth || Infinity); render(); if (R) { const l = document.querySelectorAll(".cy-months>.pxb"); const el = l[Math.max(0, l.length - 2)]; if (el) el.scrollIntoView({ block: "start" }); } break; }
     case "cy-older": { const h0 = document.documentElement.scrollHeight, y = scrollY; state.cycFrom -= 3; render(); window.scrollTo(0, y + document.documentElement.scrollHeight - h0); break; }
     case "cy-tap": { const R = cyc(), ch = tapDay(state.cycEdit, b.dataset.d, R.per, R.today); if (!ch) break; for (const k in ch) if (ch[k]) state.cycEdit[k] = 1; else delete state.cycEdit[k]; render(); break; }
     case "cy-cancel": state.cycEdit = null; render(); { const el = $("#cy-cal"); if (el) el.scrollIntoView({ block: "start" }); } break;
@@ -3135,7 +3135,7 @@ document.addEventListener("click", ev => {
     case "add-set": { if (!w) break; const { k, a } = b.dataset, log = logOf(w, k, a), prev = log[log.length - 1], from = prev || suggest(a, EXM[w.ex[k].id], w.id), st = { w: from.w, r: null, d: false }; if (from.w != null) putU(st, from.u); log.push(st); setLog(w, k, a, log); render(); break; }
     case "rm-set": { if (!w) break; const { k, a } = b.dataset, log = logOf(w, k, a); log.pop(); if (state.pad && state.pad.k === k) state.pad = null; setLog(w, k, a, log); render(); break; }
     case "plates": { if (!w) break; const { k, a } = b.dataset, log = (w.ex[k].log && w.ex[k].log[a]) || [], cur = log.find(s => !s.d) || log[log.length - 1]; platesSheet(cur && cur.w ? +cur.w : 0); break; }
-    case "wo-add": if (!w) break; pickSheet("Add an exercise", null, id => { const o = Math.max(-1, ...Object.values(w.ex || {}).map(e => e.o || 0)) + 1, k = "e" + Date.now().toString(36); Store.patch(w.id, { ex: { [k]: newEntry(id, w.athletes, o, w.id) } }, 250); render(); setTimeout(() => { const el = document.getElementById("ex-" + k); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60); }, { cat: CAT_ORDER.includes(w.focus) ? w.focus : "", where: w.where }); break;
+    case "wo-add": if (!w) break; pickSheet("Add an exercise", null, id => { const o = Math.max(-1, ...Object.values(w.ex || {}).map(e => e.o || 0)) + 1, k = "e" + Date.now().toString(36); Store.patch(w.id, { ex: { [k]: newEntry(id, w.athletes, o, w.id) } }, 250); render(); setTimeout(() => { const el = document.getElementById("ex-" + k); if (el) glide(() => el.scrollIntoView({ behavior: "smooth", block: "start" })); }, 60); }, { cat: CAT_ORDER.includes(w.focus) ? w.focus : "", where: w.where }); break;
     case "wo-swap": { if (!w) break; const k = b.dataset.k, cur = w.ex[k].id;
       if (w.finishedAt) { pickSheet("Change " + EXM[cur].n, null, id => { if (state.pad && state.pad.k === k) state.pad = null; Store.patch(w.id, { ex: { [k]: { id } } }, 250); render(); }, { cat: CAT_ORDER.includes(w.focus) ? w.focus : EXM[cur].cat, where: w.where, note: "Pick what it really was. The sets logged on it stay as they are." }); break; }
       pickSheet("Swap " + EXM[cur].n, alternatives(cur, exList(w).map(([, e]) => e.id), w.where).map(e => e.id), id => swapTo(w.id, k, id), {
@@ -3147,7 +3147,7 @@ document.addEventListener("click", ev => {
       if (state.pad && state.pad.k === k) state.pad = null;
       state.confirmRm = null; Store.patch(w.id, { ex: { [k]: { removed: true } } }, 250); render(); break; }
     case "wo-rm-no": state.confirmRm = null; render(); break;
-    case "finish-ask": state.confirmFinish = !state.confirmFinish; state.pad = null; render(); if (state.confirmFinish) { const el = $("#fin-box"); if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" }); } break;
+    case "finish-ask": state.confirmFinish = !state.confirmFinish; state.pad = null; render(); if (state.confirmFinish) { const el = $("#fin-box"); if (el) glide(() => el.scrollIntoView({ block: "nearest", behavior: "smooth" })); } break;
     case "finish-no": state.confirmFinish = false; render(); break;
     case "finish": {
       if (!w) break;
@@ -3276,17 +3276,28 @@ function handleJoin(hid, who) {
    scroll and take #main out of the layout for a moment. Sets use the in-app number pad, so the
    keyboard only opens for notes, search and settings. */
 const VV = window.visualViewport;
+// How much of the page's top iOS covers with the clock: 0 when it starts the page below the status bar.
+const topInset = () => parseFloat(getComputedStyle(document.body, "::before").height) || 0;
 const standalone = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
-let gapNow = 0, gapT, fullH = 0, healAt = 0, healN = 0;
+let gapNow = 0, gapT, fullH = 0, fullTop = 0, healAt = 0, healN = 0;
 // An iframe (the Spotify player) can have the keyboard up too.
 function typing() { const ae = document.activeElement; return !!ae && (/^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(ae.tagName) || ae.isContentEditable); }
 function setGap(g) { if (g !== gapNow) { gapNow = g; document.documentElement.style.setProperty("--vvgap", g + "px"); } }
 // Installed to the Home Screen, upright, full width and not zoomed: the only case this handles.
 const barsOn = () => standalone && (!VV || Math.abs(VV.scale - 1) < .01) && Math.abs(innerWidth - screen.width) < 2 && innerHeight > innerWidth;
-function nudge() { const y = scrollY; scrollTo(0, y > 0 ? y - 1 : y + 1); requestAnimationFrame(() => scrollTo(0, y)); }
+// It waits for a scroll that's on its way (the number pad coming into view), which it would cut short.
+// Smooth scrolls are started with glide(), because their first movement can be a while coming.
+let movedAt = 0;
+function glide(start) { movedAt = Date.now() + 400; start(); }
+function nudge(tries = 0) {
+  if (tries < 12 && Date.now() - movedAt < 120) { setTimeout(() => { if (!typing()) nudge(tries + 1); }, 120); return; }
+  const y = scrollY; scrollTo(0, y > 0 ? y - 1 : y + 1); requestAnimationFrame(() => { if (Date.now() >= movedAt) scrollTo(0, y); });
+}
 function heal() { const m = $("#main"), y = scrollY; if (!m) return; m.style.display = "none"; void m.offsetHeight; m.style.display = ""; scrollTo(0, y); }
 function barFix() {
   if (!barsOn() || typing()) return setGap(0);
+  // Page moved below the clock, or back behind it: a different full height, so learn it again.
+  const top = topInset(); if (top !== fullTop) { fullTop = top; fullH = 0; }
   if (innerHeight > fullH) fullH = Math.min(innerHeight, screen.height);
   // Two tries per spell of being stuck, so scrolling a stuck page doesn't keep redoing the layout.
   if (innerHeight >= fullH - 40) healN = 0;
@@ -3300,10 +3311,11 @@ function barFix() {
 }
 const barSoon = () => { clearTimeout(gapT); gapT = setTimeout(barFix, 120); };
 document.addEventListener("focusin", () => { if (typing()) setGap(0); });
-document.addEventListener("focusout", () => setTimeout(() => { if (typing()) return; nudge(); barSoon(); setTimeout(() => { if (!typing()) { nudge(); barSoon(); } }, 500); }, 150));
+// Only what brings the keyboard up: a button losing its focus says nothing about the keyboard.
+document.addEventListener("focusout", e => { if (e.target.matches && e.target.matches("input,textarea,select,iframe,[contenteditable]")) setTimeout(() => { if (typing()) return; nudge(); barSoon(); setTimeout(() => { if (!typing()) { nudge(); barSoon(); } }, 500); }, 150); });
 if (VV) { VV.addEventListener("resize", barSoon); VV.addEventListener("scroll", barSoon); }
 window.addEventListener("resize", barSoon);
-window.addEventListener("scroll", barSoon, { passive: true });
+window.addEventListener("scroll", () => { movedAt = Math.max(movedAt, Date.now()); barSoon(); }, { passive: true });
 window.addEventListener("pageshow", barSoon);
 document.addEventListener("visibilitychange", barSoon);
 

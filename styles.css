@@ -21,11 +21,11 @@
 
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 /* Pages only scroll up and down; nothing can drag the page sideways (clip keeps sticky bars working). */
-html{-webkit-text-size-adjust:100%;background:var(--bg);overflow-x:clip}
+html{-webkit-text-size-adjust:100%;background:var(--bg);overflow-x:clip;scroll-padding-top:calc(var(--sat) + 12px)}
 html,body{max-width:100%}
 body{overflow-x:clip}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.45;overscroll-behavior-y:none}
-body::before{content:"";position:fixed;inset:0 0 auto;height:var(--sat);z-index:30;background:var(--surface)}
+body::before{content:"";position:fixed;inset:0 0 auto;height:var(--sat);z-index:30;background:var(--bg)}
 button,input,select,textarea{font:inherit;color:inherit;touch-action:manipulation}
 button{cursor:pointer;-webkit-user-select:none;user-select:none}
 a{color:inherit;touch-action:manipulation}
@@ -61,7 +61,9 @@ svg.mi{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;strok
 .icon-btn:active{background:var(--sunk)}
 
 /* main */
-main{padding-top:16px;padding-bottom:calc(var(--tabs) + var(--sab) + 24px + max(0px,var(--vvgap,0px)))}
+/* iOS can start the page below its status bar (--sat is 0) or behind it (--sat is the bar's height), and
+   it changed from one to the other on the user's phone. Whatever sits at the top has to allow for --sat. */
+main{padding-top:calc(16px + var(--sat));padding-bottom:calc(var(--tabs) + var(--sab) + 24px + max(0px,var(--vvgap,0px)))}
 main.has-bar{padding-bottom:calc(var(--tabs) + var(--sab) + 96px + max(0px,var(--vvgap,0px)))}
 main.resting{padding-bottom:calc(var(--tabs) + var(--sab) + 170px + max(0px,var(--vvgap,0px)))}
 .stack{display:flex;flex-direction:column;gap:24px}
@@ -472,6 +474,8 @@ body:has(main.resting .actionbar) .toast{bottom:calc(var(--tabs) + var(--sab) + 
 .segbar button{display:flex;align-items:center;justify-content:center;gap:8px}
 .field label .av{margin-right:2px}
 /* Workout: whose sets are being logged */
+/* an exercise the page jumps to stops below the switch, not behind it */
+.ex{scroll-margin-top:76px}
 .who-tog{position:sticky;top:calc(var(--sat) + 8px);z-index:15;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px;padding:4px;background:var(--sunk);border-radius:16px;box-shadow:0 4px 10px -6px rgba(0,0,0,.35)}
 .who-tog button{display:flex;align-items:center;gap:10px;min-height:54px;padding:6px 10px;border:0;border-radius:12px;background:transparent;text-align:left;color:var(--muted);min-width:0}
 .who-tog button>span{display:flex;flex-direction:column;line-height:1.15;min-width:0}
@@ -530,7 +534,8 @@ button.cal-d:not(.on):active{background:var(--sunk)}
 .pl-ic{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#1db954;color:#fff;flex:none}
 .segbar.where{margin-bottom:4px}.pl-embed{width:100%;border:0;border-radius:12px;display:block;background:var(--sunk)}
 
-.who-tog .last-set{font-size:.74rem;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.who-tog .last-set{display:flex;gap:4px;font-size:.74rem;opacity:.8;white-space:nowrap;overflow:hidden}
+.who-tog .last-set>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .log-for{margin:-14px 2px -10px;font-size:.88rem}
 h2 .cat-ic{flex:none}
 
@@ -612,7 +617,7 @@ button.ov:active{background:var(--sunk)}
 .ov-types{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.88rem;border-top:1px solid var(--line);padding-top:11px}
 .ov-types>span{display:inline-flex;align-items:center;gap:6px}
 .stat-top{justify-content:space-between} .stat-top .btn{padding-left:0}
-.stat-top .seg button{min-height:40px}
+.stat-top .seg button{min-height:40px;max-width:none}
 .chart .ov-str{padding:2px 4px 10px} .chart .ov-none{padding:6px 4px 10px}
 .grp{background:var(--surface);border:1px solid var(--line);border-radius:var(--r10);overflow:hidden}
 .g-item+.g-item,.mv.solo+.mv.solo{border-top:1px solid var(--line)}
@@ -766,4 +771,4 @@ main[data-who] .who-tog button[aria-pressed="true"]{background:var(--t1);box-sha
 
 .toast button{pointer-events:auto;border:0;background:transparent;color:inherit;font-weight:700;text-decoration:underline;padding:10px 12px;margin:-10px -12px -10px 6px}
 /* the narrowest phones (display zoom) */
-@media (max-width:359px){.lifted{--c:76px} .lifted.wide{--c:88px} .lf-sum .lf-n b{font-size:1.1rem} .lf-r{grid-template-columns:minmax(0,1fr) repeat(var(--n),var(--c)) 14px;gap:6px} .lf-n b{font-size:1.05rem} .cy-phs .nm i{display:none} .cy-c{font-size:.76rem} .cy-b{font-size:2.9rem} .tiles b{font-size:1.2rem} .cal-t{font-size:.56rem}}
+@media (max-width:359px){.who-tog button{gap:7px;padding:6px 7px} .who-tog .av{width:26px!important;height:26px!important} .lifted{--c:76px} .lifted.wide{--c:88px} .lf-sum .lf-n b{font-size:1.1rem} .lf-r{grid-template-columns:minmax(0,1fr) repeat(var(--n),var(--c)) 14px;gap:6px} .lf-n b{font-size:1.05rem} .cy-phs .nm i{display:none} .cy-c{font-size:.76rem;line-height:1.3} .cy-c i{display:block;height:0;overflow:hidden} .cy-b{font-size:2.9rem} .tiles b{font-size:1.2rem} .cal-t{font-size:.56rem}}
